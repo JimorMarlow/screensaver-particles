@@ -9,7 +9,7 @@
   и самодостаточный `ParticleScreensaver.scr` для Debug и Release.
 - HLSL вшит в PE-ресурс RCDATA 101 (`src/screensaver.rc`); папка `shaders`
   рядом с `.scr` не нужна.
-- Release-файл `ParticleScreensaver.scr` (130 856 байт) проверен
+- Release-файл `ParticleScreensaver.scr` (131 368 байт) проверен
   `Get-AuthenticodeSignature`: `Valid`, локальный сертификат
   `CN=Particle Screensaver Local Dev` (только для этой машины).
 
@@ -65,9 +65,29 @@
 - ядро автоматически снижалось с 2490 до 330 МГц — заставка не держит
   GPU в высоком энергопрофиле. Перегрева нет.
 
-## Осталось проверить вручную
+### Превью в параметрах экрана
 
-Установка ПКМ → «Установить» не выполнялась автоматически: для копирования
-в системную папку `desk.cpl,InstallScreenSaver` нужен UAC-подтверждение.
-Требуется один раз установить `build\Release\ParticleScreensaver.scr` через
-контекстное меню и убедиться, что Windows запускает его как хранитель экрана.
+Настоящий диалог `desk.cpl` запускает `.scr /p <HWND>` автоматически при
+открытии вкладки заставки. Родитель превью — окно класса `SSDemoParent`
+в процессе `rundll32.exe` (Medium integrity).
+
+При первом запуске из `build\Release` процесс заставки получал **Low
+integrity (0x1000)**: рабочая папка и её файлы имеют мандатную метку Low.
+`CreateWindowExW(WS_CHILD)` в Medium-окно родителя тогда возвращает
+`ERROR_ACCESS_DENIED (5)` (UIPI), и показывалось «Не удалось создать дочернее
+окно превью».
+
+Решение — запускать заставку из обычной папки пользователя, унаследовавшей
+Medium integrity:
+
+- Release-сборка скопирована в
+  `%LOCALAPPDATA%\ParticleScreensaver\ParticleScreensaver.scr`;
+- `HKCU\Control Panel\Desktop\SCRNSAVE.EXE` указывает на эту копию;
+- `scripts\publish-local.ps1` повторяет публикацию и выбор заставки после
+  очередной сборки;
+- в `PreviewScreensaver` в сообщение об ошибке добавлен код `GetLastError()`.
+
+Проверено на настоящем диалоге Windows: при его открытии запускается
+`...\ParticleScreensaver.scr /p <HWND>` с Medium integrity (0x2000), создаётся
+дочернее окно `ParticleScreensaverWindow` и в области превью отображаются
+частицы. Снимок: `build/screenshots/stage6-preview-dialog-fixed.png`.

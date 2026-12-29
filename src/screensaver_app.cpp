@@ -485,9 +485,11 @@ void ScreensaverApp::PreviewScreensaver(HWND parentHwnd, HINSTANCE hInstance,
 
     HWND child = CreateWindowExW(0, kWindowClassName, L"", WS_CHILD | WS_VISIBLE,
                                  0, 0, width, height,
-                                 parentHwnd, nullptr, hInstance, this);
+                                  parentHwnd, nullptr, hInstance, this);
     if (!child) {
-        ShowError(L"Не удалось создать дочернее окно превью.");
+        const DWORD error = GetLastError();
+        ShowError(L"Не удалось создать дочернее окно превью (код ошибки " +
+                  std::to_wstring(error) + L").");
         Cleanup();
         return;
     }
