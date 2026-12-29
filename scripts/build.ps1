@@ -34,11 +34,13 @@ if ($Configuration -eq 'Debug') {
 }
 
 $sources = 'src\main.cpp src\screensaver_app.cpp src\dx12_renderer.cpp src\particle_system.cpp src\text_rasterizer.cpp src\status_channel.cpp'
+$resourceOut = "$outDir\screensaver.res"
+$resourceCommand = "rc.exe /nologo /fo $resourceOut src\screensaver.rc"
 $libraries = 'd3d12.lib dxgi.lib d3dcompiler.lib d2d1.lib dwrite.lib windowscodecs.lib ole32.lib uuid.lib shell32.lib user32.lib gdi32.lib'
-$cl = "cl $compile /Fo:$outDir\ /Fe:$outDir\ScreensaverParticles.exe $sources /link $link /SUBSYSTEM:WINDOWS $libraries"
+$cl = "cl $compile /Fo:$outDir\ /Fe:$outDir\ScreensaverParticles.exe $sources $resourceOut /link $link /SUBSYSTEM:WINDOWS $libraries"
 $helperCl = "cl $compile /Fo:$outDir\ /Fe:$outDir\ScreensaverStatus.exe tools\screensaver_status.cpp src\status_channel.cpp /link $link /SUBSYSTEM:CONSOLE"
 if ($Configuration -eq 'Debug') {
-    $cl = "cl $compile /Fd:$outDir\ScreensaverParticles.pdb /Fo:$outDir\ /Fe:$outDir\ScreensaverParticles.exe $sources /link $link /SUBSYSTEM:WINDOWS $libraries"
+    $cl = "cl $compile /Fd:$outDir\ScreensaverParticles.pdb /Fo:$outDir\ /Fe:$outDir\ScreensaverParticles.exe $sources $resourceOut /link $link /SUBSYSTEM:WINDOWS $libraries"
     $helperCl = "cl $compile /Fd:$outDir\ScreensaverStatus.pdb /Fo:$outDir\ /Fe:$outDir\ScreensaverStatus.exe tools\screensaver_status.cpp src\status_channel.cpp /link $link /SUBSYSTEM:CONSOLE"
 }
 
@@ -49,6 +51,8 @@ $lines = @(
     "call `"$vsDevCmd`" -arch=x64 -host_arch=x64 -no_logo",
     'if errorlevel 1 exit /b %errorlevel%',
     "cd /d `"$root`"",
+    $resourceCommand,
+    'if errorlevel 1 exit /b %errorlevel%',
     $cl,
     'if errorlevel 1 exit /b %errorlevel%',
     $helperCl,
@@ -62,13 +66,9 @@ if ($code -ne 0) {
     throw "MSVC build failed with exit code $code."
 }
 
-# Renderer compiles shaders at runtime; they must sit next to the executable.
-$shaderOut = Join-Path $root "$outDir\shaders"
-New-Item -ItemType Directory -Path $shaderOut -Force | Out-Null
-Copy-Item -Path (Join-Path $root 'shaders\*') -Destination $shaderOut -Recurse -Force
-
 $exePath = Join-Path $root "$outDir\ScreensaverParticles.exe"
 $helperPath = Join-Path $root "$outDir\ScreensaverStatus.exe"
+$scrPath = Join-Path $root "$outDir\ParticleScreensaver.scr"
 Write-Host "Built: $exePath"
 Write-Host "Built: $helperPath"
 
@@ -109,3 +109,11 @@ if (Test-Path -LiteralPath $thumbFile) {
 } else {
     Write-Host 'Not signed: run scripts\setup-local-signing.ps1 to enable local development signing.'
 }
+
+# HLSL is embedded in the PE resource, so this signed .scr is self-contained.
+Copy-Item -LiteralPath $exePath -Destination $scrPath -Force
+$scrSignature = Get-AuthenticodeSignature -LiteralPath $scrPath
+if ($scrSignature.Status -ne 'Valid' -and (Test-Path -LiteralPath $thumbFile)) {
+    throw "Signature verification failed for $scrPath : $($scrSignature.Status)"
+}
+Write-Host "Built: $scrPath"

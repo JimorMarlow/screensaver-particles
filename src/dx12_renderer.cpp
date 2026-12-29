@@ -45,20 +45,6 @@ struct alignas(16) FrameConstants {
 static_assert(sizeof(FrameConstants) == 192, "FrameConstants layout must match HLSL cbuffer");
 static_assert(sizeof(FrameConstants) <= 256, "cbuffer stride too small");
 
-std::wstring ShaderFilePath() {
-    std::vector<wchar_t> buffer(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length >= buffer.size()) {
-        return L"shaders\\particles.hlsl";
-    }
-    std::wstring path(buffer.data(), length);
-    const size_t slash = path.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) {
-        return L"shaders\\particles.hlsl";
-    }
-    return path.substr(0, slash + 1) + L"shaders\\particles.hlsl";
-}
-
 std::wstring Utf8ToWide(const std::string& text) {
     if (text.empty()) {
         return {};
@@ -72,17 +58,40 @@ std::wstring Utf8ToWide(const std::string& text) {
     return result;
 }
 
-bool CompileShaderFile(const std::wstring& path, const char* entryPoint, const char* profile,
-                       ID3DBlob** outBlob, std::wstring& errorText) {
+// Исходник HLSL вшит в PE-ресурс RCDATA 101 (src/screensaver.rc), поэтому
+// установленный отдельно .scr не зависит от папки shaders рядом с ним.
+bool LoadEmbeddedShaderSource(std::string& source) {
+    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(101), RT_RCDATA);
+    if (!resource) {
+        return false;
+    }
+    const DWORD byteCount = SizeofResource(nullptr, resource);
+    if (byteCount == 0) {
+        return false;
+    }
+    HGLOBAL loaded = LoadResource(nullptr, resource);
+    if (!loaded) {
+        return false;
+    }
+    const void* data = LockResource(loaded);
+    if (!data) {
+        return false;
+    }
+    source.assign(static_cast<const char*>(data), static_cast<size_t>(byteCount));
+    return true;
+}
+
+bool CompileShaderSource(const std::string& source, const char* entryPoint, const char* profile,
+                         ID3DBlob** outBlob, std::wstring& errorText) {
     UINT flags = D3DCOMPILE_ENABLE_STRICTNESS;
 #if defined(_DEBUG)
     flags |= D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
 #endif
     ComPtr<ID3DBlob> errors;
-    const HRESULT hr = D3DCompileFromFile(path.c_str(), nullptr, nullptr, entryPoint, profile,
-                                         flags, 0, outBlob, &errors);
+    const HRESULT hr = D3DCompile(source.data(), source.size(), "shaders/particles.hlsl",
+                                  nullptr, nullptr, entryPoint, profile, flags, 0, outBlob, &errors);
     if (FAILED(hr)) {
-        errorText = L"Ошибка компиляции шейдера '" + Utf8ToWide(entryPoint) + L"' (" + path + L").";
+        errorText = L"Ошибка компиляции встроенного шейдера '" + Utf8ToWide(entryPoint) + L"'.";
         if (errors) {
             errorText += L"\n";
             errorText += Utf8ToWide(std::string(static_cast<const char*>(errors->GetBufferPointer()),
@@ -355,7 +364,11 @@ bool DX12Renderer::CreateRootSignature() {
 }
 
 bool DX12Renderer::CreatePipelineStates() {
-    const std::wstring shaderPath = ShaderFilePath();
+    std::string shaderSource;
+    if (!LoadEmbeddedShaderSource(shaderSource)) {
+        lastError_ = L"Встроенный HLSL-ресурс (RCDATA 101) не найден в исполняемом файле.";
+        return false;
+    }
 
     ComPtr<ID3DBlob> particleVS;
     ComPtr<ID3DBlob> particlePS;
@@ -380,8 +393,8 @@ bool DX12Renderer::CreatePipelineStates() {
         {"CompositePS", "ps_5_0", &compositePS},
     };
     for (const ShaderRequest& request : requests) {
-        if (!CompileShaderFile(shaderPath, request.entryPoint, request.profile,
-                               request.target, lastError_)) {
+        if (!CompileShaderSource(shaderSource, request.entryPoint, request.profile,
+                                 request.target, lastError_)) {
             OutputDebugStringW((L"[DX12Renderer] " + lastError_ + L"\n").c_str());
             return false;
         }

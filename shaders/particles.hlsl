@@ -168,7 +168,7 @@ float4 BlurVerticalPS(float4 position : SV_Position) : SV_Target
 }
 
 // ============================================================================
-// Bloom, шаг 3: композиция. Тёмно-синий градиент фона + частицы + свечение.
+// Bloom, шаг 3: композиция. Нейтральный чёрно-тёмно-серый градиент + частицы.
 // Тонмаппинг и ручная гамма-коррекция: back buffer имеет формат UNORM.
 // ============================================================================
 
@@ -194,5 +194,14 @@ float4 CompositePS(float4 position : SV_Position) : SV_Target
     // Мягкое сжатие ярких значений (HDR -> LDR) и гамма-коррекция.
     color = float3(1.0f, 1.0f, 1.0f) - exp(-color * 1.15f);
     color = pow(max(color, 0.0f), 1.0f / 2.2f);
-    return float4(color, 1.0f);
+
+    // В тёмном градиенте на 8-битном back buffer остаётся всего несколько
+    // соседних значений яркости — без дизеринга получаются широкие полосы.
+    // Два некоррелированных Interleaved Gradient Noise дают треугольный шум
+    // в пределах ±1 LSB и разрушают границы полос на тёмном градиенте.
+    const float3 ignMagic = float3(0.06711056f, 0.00583715f, 52.9829189f);
+    const float noiseA = frac(ignMagic.z * frac(dot(position.xy, ignMagic.xy)));
+    const float noiseB = frac(ignMagic.z * frac(dot(position.yx + float2(23.0f, 41.0f), ignMagic.yx)));
+    color += (noiseA + noiseB - 1.0f) / 255.0f;
+    return float4(saturate(color), 1.0f);
 }

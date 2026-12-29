@@ -1,0 +1,4 @@
+// Embedded shader source makes ParticleScreensaver.scr self-contained:
+// a .scr installed through Explorer's "Install" verb is copied alone to the
+// system screensaver directory, so it must not depend on a shaders folder.
+101 RCDATA "shaders\\particles.hlsl"

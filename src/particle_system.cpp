@@ -18,6 +18,20 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr int kMoteCount = 420;
+// Дополнительные частицы проявляются только в FORMING/SHOWING/SCATTERING:
+// 772 базовых слота + 828 = 1600 частиц на тексте.
+constexpr UINT kExtraTextParticles = 828;
+
+const XMFLOAT3 kParticlePalette[] = {
+    {0.055f, 0.260f, 1.00f}, // azure
+    {0.065f, 0.400f, 1.00f}, // blue
+    {0.080f, 0.580f, 1.00f}, // sky blue
+    {0.100f, 0.750f, 1.00f}, // ice blue
+    {0.200f, 0.320f, 1.00f}, // periwinkle
+    {0.340f, 0.240f, 1.00f}, // lavender blue
+    {0.500f, 0.780f, 1.00f}, // pale highlight
+};
+constexpr int kPaletteWeights[] = {22, 24, 22, 14, 10, 5, 3};
 
 // Тайминги FSM из плана (секунды).
 constexpr float kIdleMinDuration = 10.0f;
@@ -138,17 +152,6 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
               {0.220f, 0.34f, 1.0f}, 60);
 
     // --- Частицы: пыль, боке и яркие искры (палитра не меняется) -----------
-    const XMFLOAT3 palette[] = {
-        {0.055f, 0.260f, 1.00f}, // azure
-        {0.065f, 0.400f, 1.00f}, // blue
-        {0.080f, 0.580f, 1.00f}, // sky blue
-        {0.100f, 0.750f, 1.00f}, // ice blue
-        {0.200f, 0.320f, 1.00f}, // periwinkle
-        {0.340f, 0.240f, 1.00f}, // lavender blue
-        {0.500f, 0.780f, 1.00f}, // pale highlight
-    };
-    const int paletteWeights[] = {22, 24, 22, 14, 10, 5, 3};
-
     motes_.reserve(kMoteCount);
     for (int i = 0; i < kMoteCount; ++i) {
         const float kind = Rand01(rng_);
@@ -182,15 +185,15 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
         int weight = static_cast<int>(Rand01(rng_) * 99.0f);
         int colorIndex = 0;
         for (int c = 0; c < 7; ++c) {
-            if (weight < paletteWeights[c]) {
+            if (weight < kPaletteWeights[c]) {
                 colorIndex = c;
                 break;
             }
-            weight -= paletteWeights[c];
+            weight -= kPaletteWeights[c];
             colorIndex = c;
         }
         const float tintScale = RandRange(rng_, tintMin, tintMax);
-        const XMFLOAT3 tint = palette[colorIndex];
+        const XMFLOAT3 tint = kParticlePalette[colorIndex];
 
         Mote m = {};
         m.anchor.x = (Rand01(rng_) + Rand01(rng_) - 1.0f) * 0.80f;
@@ -360,7 +363,8 @@ bool ParticleSystem::BeginTextCycle() {
     }
 
     BuildFreeFlightInstances(1.0f);
-    const UINT count = static_cast<UINT>(freeInstances_.size());
+    const UINT baseCount = static_cast<UINT>(freeInstances_.size());
+    const UINT count = baseCount + kExtraTextParticles;
     std::vector<XMFLOAT2> points;
     textRasterizer_.SamplePoints(count, rng_, points);
     if (points.size() != count || count == 0) {
@@ -377,7 +381,34 @@ bool ParticleSystem::BeginTextCycle() {
     textSlots_.resize(count);
     for (UINT i = 0; i < count; ++i) {
         TextSlot& slot = textSlots_[i];
-        slot.start = freeInstances_[i];
+        if (i < baseCount) {
+            slot.start = freeInstances_[i];
+        } else {
+            // Дополнительные частицы для читаемости текста: в IDLE их нет,
+            // они проявляются из разлетающихся точек и садятся на контур букв.
+            slot.start = {};
+            const float incomingAngle = RandRange(rng_, 0.0f, 2.0f * kPi);
+            const float originX = centerX + std::cos(incomingAngle) * RandRange(rng_, 0.25f, 0.95f);
+            const float originY = centerY + std::sin(incomingAngle) * RandRange(rng_, 0.20f, 0.80f);
+            slot.start.center = {originX, originY};
+            slot.start.halfWidth = RandRange(rng_, 0.0015f, 0.0040f);
+            slot.start.halfLength = slot.start.halfWidth;
+            slot.start.direction = {1.0f, 0.0f};
+
+            int weight = static_cast<int>(Rand01(rng_) * 99.0f);
+            int colorIndex = 0;
+            for (int c = 0; c < 7; ++c) {
+                if (weight < kPaletteWeights[c]) {
+                    colorIndex = c;
+                    break;
+                }
+                weight -= kPaletteWeights[c];
+                colorIndex = c;
+            }
+            const float tintScale = RandRange(rng_, 0.75f, 1.60f);
+            const XMFLOAT3 tint = kParticlePalette[colorIndex];
+            slot.start.color = {tint.x * tintScale, tint.y * tintScale, tint.z * tintScale, 0.0f};
+        }
 
         const float u = points[i].x;
         const float v = points[i].y;

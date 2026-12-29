@@ -73,4 +73,6 @@ private:
     HWND previewParent_ = nullptr;
     bool exitRequested_ = false;
     bool cursorHidden_ = false;
+    POINT initialCursorPos_ = {};
+    bool hasInitialCursorPos_ = false;
 };

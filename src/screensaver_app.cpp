@@ -206,10 +206,27 @@ LRESULT CALLBACK ScreensaverApp::WindowProc(HWND hwnd, UINT msg, WPARAM wParam, 
         // Мгновенный выход из полноэкранного скринсейвера по вводу.
         // В режиме превью ввод не должен закрывать чужое окно настроек.
         case WM_KEYDOWN:
-        case WM_MOUSEMOVE:
         case WM_LBUTTONDOWN:
             if (app->mode_ == RunMode::Screensaver) {
                 app->RequestExit();
+                return 0;
+            }
+            break;
+
+        case WM_MOUSEMOVE:
+            if (app->mode_ == RunMode::Screensaver) {
+                // При показе окна Windows может прислать синтетический
+                // WM_MOUSEMOVE, хотя курсор не двигался. Выходим только при
+                // реальном смещении курсора относительно позиции на старте.
+                POINT current = {};
+                if (!app->hasInitialCursorPos_ || !GetCursorPos(&current)) {
+                    app->RequestExit();
+                    return 0;
+                }
+                if (current.x != app->initialCursorPos_.x ||
+                    current.y != app->initialCursorPos_.y) {
+                    app->RequestExit();
+                }
                 return 0;
             }
             break;
@@ -287,7 +304,28 @@ void ScreensaverApp::ShowError(const std::wstring& message) {
 }
 
 void ScreensaverApp::Cleanup() {
-    // Сначала останавливаем GPU-работу и отпускаем swap chains, пока окна живы.
+    // Сначала мгновенно убираем окно и возвращаем курсор: реакция на ввод
+    // не должна ждать освобождения GPU-ресурсов. Сами swap chains отпускаем
+    // ниже, пока HWND ещё существуют (скрытое окно — всё ещё валидный HWND).
+    if (cursorHidden_) {
+        while (ShowCursor(TRUE) < 0) {
+        }
+        cursorHidden_ = false;
+    }
+    for (HWND hwnd : windows_) {
+        if (IsWindow(hwnd)) {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
+    if (mode_ == RunMode::Screensaver) {
+        // Полноэкранный скринсейвер закрывается по вводу максимально быстро:
+        // окно уже скрыто и курсор восстановлен, а D3D12-ресурсы, потоки и
+        // дескрипторы процесса освобождает ОС. Не ждём десятки миллисекунд
+        // на разрушение ID3D12Device и DLL-хуки при штатном ExitProcess.
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+
     statusChannel_.Shutdown();
     renderer_.Shutdown();
 
@@ -298,12 +336,7 @@ void ScreensaverApp::Cleanup() {
     }
     windows_.clear();
     previewParent_ = nullptr;
-
-    if (cursorHidden_) {
-        while (ShowCursor(TRUE) < 0) {
-        }
-        cursorHidden_ = false;
-    }
+    hasInitialCursorPos_ = false;
 }
 
 float ScreensaverApp::PrimaryAspectRatio() const {
@@ -393,6 +426,8 @@ void ScreensaverApp::RunScreensaver(HINSTANCE hInstance, const std::wstring& cus
     while (ShowCursor(FALSE) >= 0) {
     }
     cursorHidden_ = true;
+    initialCursorPos_ = {};
+    hasInitialCursorPos_ = (GetCursorPos(&initialCursorPos_) != FALSE);
 
     for (HWND hwnd : windows_) {
         ShowWindow(hwnd, SW_SHOW);
