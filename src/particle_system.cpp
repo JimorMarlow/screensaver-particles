@@ -60,6 +60,13 @@ constexpr float kShowingDuration = 5.0f;
 constexpr float kScatteringDuration = 2.4f;
 constexpr float kIdleFadeInDuration = 1.0f;
 
+// Ленты — самый приглушённый слой. В IDLE они уже вчетверо тусклее
+// предыдущей версии; при сборке текста дополнительно темнеют и сжимаются
+// к центру вдвое.
+constexpr float kRibbonBrightness = 0.25f;
+constexpr float kRibbonDepthBrightness = 0.5f;
+constexpr float kRibbonDepthScale = 0.5f;
+
 // Размер области макета текста в единицах нормализованной высоты экрана.
 // При aspect 16:9 холст 1600x800 занимает ~84% ширины и ~75% высоты экрана;
 // часы/дата при этом находятся в центральной части и не растягиваются.
@@ -199,7 +206,7 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
 
     BuildFreeFlightInstances(0.0f);
     instances_ = freeInstances_;
-    BuildRibbonInstances(0.0f);
+    BuildRibbonInstances(0.0f, 0.0f);
     return true;
 }
 
@@ -327,10 +334,14 @@ void ParticleSystem::BuildFreeFlightInstances(float fade) {
     }
 }
 
-void ParticleSystem::BuildRibbonInstances(float fade) {
+void ParticleSystem::BuildRibbonInstances(float fade, float recede) {
     ribbonInstances_.clear();
     ribbonInstances_.reserve(512);
     fade = std::clamp(fade, 0.0f, 1.0f);
+    recede = std::clamp(recede, 0.0f, 1.0f);
+    const float depthScale = Lerp(1.0f, kRibbonDepthScale, recede);
+    const float brightnessGain =
+        kRibbonBrightness * Lerp(1.0f, kRibbonDepthBrightness, recede);
 
     // --- Бусины фоновых лент (отдельный слой, рисуется до частиц) -----------
     for (const Ribbon& r : ribbons_) {
@@ -370,12 +381,15 @@ void ParticleSystem::BuildRibbonInstances(float fade) {
 
             const float taper = std::pow(std::max(0.0f, std::sin(kPi * s)), 0.75f);
             const float widthScale = 0.35f + 0.65f * taper;
-            const float halfWidth = r.halfWidth * widthScale;
+            const float halfWidth = r.halfWidth * widthScale * depthScale;
             const float halfLength = halfWidth * r.stretch;
 
             const float envelope =
                 SmoothStep(0.0f, 0.12f, s) * (1.0f - SmoothStep(0.80f, 0.99f, s));
-            const float alpha = std::clamp(r.alpha * envelope * fade, 0.0f, 1.0f);
+            const float alpha =
+                std::clamp(r.alpha * envelope * fade * brightnessGain, 0.0f, 1.0f);
+            point.x *= depthScale;
+            point.y *= depthScale;
 
             ParticleInstance instance = {};
             instance.center = point;
@@ -693,7 +707,13 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
     } else if (phase_ == Phase::Scattering) {
         ribbonFade = 1.0f - SmoothStep(0.0f, 1.0f, stateTime_ / kScatteringDuration);
     }
-    BuildRibbonInstances(ribbonFade);
+    float ribbonRecede = 0.0f;
+    if (phase_ == Phase::FormingText) {
+        ribbonRecede = SmoothStep(0.0f, 1.0f, stateTime_ / kFormingDuration);
+    } else if (phase_ == Phase::ShowingText || phase_ == Phase::Scattering) {
+        ribbonRecede = 1.0f;
+    }
+    BuildRibbonInstances(ribbonFade, ribbonRecede);
 
     return true;
 }

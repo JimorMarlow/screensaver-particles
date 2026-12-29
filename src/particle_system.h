@@ -126,7 +126,9 @@ private:
     // Свободный полёт motes (без лент).
     void BuildFreeFlightInstances(float fade);
     // Фоновые ленты: всегда рисуются отдельным проходом до частиц.
-    void BuildRibbonInstances(float fade);
+    // recede = 0..1: плавный уход лент вглубь (яркость и размер ещё вдвое),
+    // пока частицы собираются в текст и текст показан.
+    void BuildRibbonInstances(float fade, float recede);
     // Новая случайная форма и цвет лент (не совпадает с предыдущим цветом).
     void RebuildRibbons();
     void AdvanceFreeFlight(float deltaSeconds);
