@@ -1,159 +1,586 @@
 // ============================================================================
-// ScreensaverApp — реализация базового Win32-каркаса скринсейвера (Этап 1).
-// Модульная архитектура: DX12Renderer и ParticleSystem будут добавлены
-// в Этапах 2/3 как отдельные классы; здесь только Win32-логика.
+// ScreensaverApp — Win32-логика скринсейвера и связь с DX12Renderer.
+// Этап 1: режимы, окна на всех мониторах, превью, настройки, выход по вводу.
+// Этап 2: один DX12Renderer на процесс, по swap chain на каждое окно.
 // ============================================================================
 
 #include "screensaver_app.h"
-#include <windows.h>
-#include <string>
-#include <vector>
 
-// ---------------------------------------------------------------------------
-// Парсинг аргументов из argc/argv (тестирование через командную строку).
-// ---------------------------------------------------------------------------
-ScreensaverArgs ScreensaverApp::ParseArgs(int argc, wchar_t** argv) {
+#include <shellapi.h>
+#include <limits>
+
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+
+namespace {
+
+constexpr wchar_t kWindowClassName[] = L"ParticleScreensaverWindow";
+
+std::wstring ToLowerCopy(const std::wstring& text) {
+    std::wstring lower = text;
+    if (!lower.empty()) {
+        CharLowerBuffW(lower.data(), static_cast<DWORD>(lower.size()));
+    }
+    return lower;
+}
+
+// Аргумент HWND от Windows — десятичное число (иногда с 0x).
+bool TryParseHwnd(const std::wstring& text, HWND& out) {
+    if (text.empty()) {
+        return false;
+    }
+
+    int base = 10;
+    if (text.size() > 2 && text[0] == L'0' && (text[1] == L'x' || text[1] == L'X')) {
+        base = 16;
+    }
+
+    wchar_t* end = nullptr;
+    const unsigned long long value = wcstoull(text.c_str(), &end, base);
+    if (end == text.c_str() || *end != L'\0' || value == 0) {
+        return false;
+    }
+    if (value > static_cast<unsigned long long>(std::numeric_limits<UINT_PTR>::max())) {
+        return false;
+    }
+
+    out = reinterpret_cast<HWND>(static_cast<UINT_PTR>(value));
+    return true;
+}
+
+ScreensaverArgs ParseTokens(const std::vector<std::wstring>& tokens) {
     ScreensaverArgs result;
-    result.mode = RunMode::Screensaver; // по умолчанию
+    std::wstring customText;
 
-    for (int i = 1; i < argc; ++i) {
-        std::wstring arg = argv[i];
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const std::wstring& raw = tokens[i];
+        const std::wstring lower = ToLowerCopy(raw);
 
-        if (arg == L"/s" || arg == L"-s") {
+        // /s — скринсейвер.
+        if (lower == L"/s" || lower == L"-s") {
             result.mode = RunMode::Screensaver;
-        } else if (arg == L"/c" || arg == L"-c") {
+            continue;
+        }
+
+        // /c и /c:<HWND> — настройки (родитель необязателен).
+        if (lower == L"/c" || lower == L"-c" || lower == L"/c:" || lower == L"-c:") {
             result.mode = RunMode::Settings;
-        } else if (arg == L"/p" || arg == L"-p") {
+            if (!result.settingsParent && i + 1 < tokens.size()) {
+                HWND hwnd = nullptr;
+                if (TryParseHwnd(tokens[i + 1], hwnd)) {
+                    result.settingsParent = hwnd;
+                    ++i;
+                }
+            }
+            continue;
+        }
+        if (lower.rfind(L"/c:", 0) == 0 || lower.rfind(L"-c:", 0) == 0) {
+            result.mode = RunMode::Settings;
+            HWND hwnd = nullptr;
+            if (TryParseHwnd(raw.substr(3), hwnd)) {
+                result.settingsParent = hwnd;
+            }
+            continue;
+        }
+
+        // /p <HWND> и /p:<HWND> — превью в дочернем окне.
+        if (lower == L"/p" || lower == L"-p" || lower == L"/p:" || lower == L"-p:") {
             result.mode = RunMode::Preview;
-        } else {
-            // Кастомный текст — любой аргумент, не являющийся флагом.
-            result.customText = arg;
+            if (!result.previewParent && i + 1 < tokens.size()) {
+                HWND hwnd = nullptr;
+                if (TryParseHwnd(tokens[i + 1], hwnd)) {
+                    result.previewParent = hwnd;
+                    ++i;
+                }
+            }
+            continue;
+        }
+        if (lower.rfind(L"/p:", 0) == 0 || lower.rfind(L"-p:", 0) == 0) {
+            result.mode = RunMode::Preview;
+            HWND hwnd = nullptr;
+            if (TryParseHwnd(raw.substr(3), hwnd)) {
+                result.previewParent = hwnd;
+            }
+            continue;
+        }
+
+        // Неизвестные переключатели игнорируем.
+        if (lower.size() >= 2 && (lower[0] == L'/' || lower[0] == L'-')) {
+            continue;
+        }
+
+        // Остальные слова — кастомный текст (пригодится на Этапе 4).
+        if (!customText.empty()) {
+            customText += L' ';
+        }
+        customText += raw;
+    }
+
+    result.customText = customText;
+    return result;
+}
+
+BOOL CALLBACK EnumMonitorsProc(HMONITOR, HDC, LPRECT rect, LPARAM lParam) {
+    auto* monitors = reinterpret_cast<std::vector<RECT>*>(lParam);
+    if (rect && monitors) {
+        monitors->push_back(*rect);
+    }
+    return TRUE;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Парсинг аргументов
+// ---------------------------------------------------------------------------
+
+ScreensaverArgs ScreensaverApp::ParseArgs(int argc, wchar_t** argv) {
+    std::vector<std::wstring> tokens;
+    if (argv) {
+        for (int i = 1; i < argc; ++i) { // argv[0] — имя программы
+            if (argv[i]) {
+                tokens.emplace_back(argv[i]);
+            }
+        }
+    }
+    return ParseTokens(tokens);
+}
+
+ScreensaverArgs ScreensaverApp::ParseCmdLine(const wchar_t* cmdLine) {
+    if (cmdLine == nullptr || *cmdLine == L'\0') {
+        return ScreensaverArgs(); // без аргументов — /s
+    }
+
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(cmdLine, &argc);
+    if (!argv) {
+        return ScreensaverArgs();
+    }
+
+    std::vector<std::wstring> tokens;
+    tokens.reserve(static_cast<size_t>(argc));
+    for (int i = 0; i < argc; ++i) {
+        if (argv[i]) {
+            tokens.emplace_back(argv[i]);
+        }
+    }
+    LocalFree(argv);
+    return ParseTokens(tokens);
+}
+
+// ---------------------------------------------------------------------------
+// Окно и его сообщения
+// ---------------------------------------------------------------------------
+
+bool ScreensaverApp::RegisterWindowClass(HINSTANCE hInstance) {
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = &ScreensaverApp::WindowProc;
+    wc.hInstance = hInstance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kWindowClassName;
+
+    if (RegisterClassExW(&wc) == 0) {
+        if (GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            return false;
+        }
+    }
+    return true;
+}
+
+LRESULT CALLBACK ScreensaverApp::WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    ScreensaverApp* app = nullptr;
+
+    if (msg == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+        app = static_cast<ScreensaverApp*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
+    } else {
+        app = reinterpret_cast<ScreensaverApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+
+    if (app) {
+        switch (msg) {
+        // Мгновенный выход из полноэкранного скринсейвера по вводу.
+        // В режиме превью ввод не должен закрывать чужое окно настроек.
+        case WM_KEYDOWN:
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONDOWN:
+            if (app->mode_ == RunMode::Screensaver) {
+                app->RequestExit();
+                return 0;
+            }
+            break;
+
+        case WM_SIZE: {
+            if (wParam != SIZE_MINIMIZED) {
+                const UINT width = LOWORD(lParam);
+                const UINT height = HIWORD(lParam);
+                const int index = app->renderer_.FindSwapChain(hwnd);
+                if (index >= 0 && width > 0 && height > 0) {
+                    app->renderer_.ResizeSwapChain(static_cast<UINT>(index), width, height);
+                }
+            }
+            return 0;
+        }
+
+        case WM_ERASEBKGND:
+            return 1; // фон рисует DX12, без мерцания GDI
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps = {};
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+
+        case WM_DESTROY:
+            app->exitRequested_ = true;
+            PostQuitMessage(0);
+            return 0;
+
+        default:
+            break;
         }
     }
 
-    return result;
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-// ---------------------------------------------------------------------------
-// Парсинг аргумента из lpCmdLine (реальный запуск из Windows).
-// Windows передаёт скринсейверу параметр как строку в lpCmdLine.
-// Формат: "/s", "/c", "/p" или кастомный текст.
-// ---------------------------------------------------------------------------
-ScreensaverArgs ScreensaverApp::ParseCmdLine(const wchar_t* cmdLine) {
-    ScreensaverArgs result;
-    result.mode = RunMode::Screensaver; // по умолчанию
-
-    if (cmdLine == nullptr) {
-        return result;
+void ScreensaverApp::RequestExit() {
+    if (exitRequested_) {
+        return;
     }
-
-    std::wstring line = cmdLine;
-
-    if (line.find(L"/s") != std::wstring::npos || line.find(L"-s") != std::wstring::npos) {
-        result.mode = RunMode::Screensaver;
-    } else if (line.find(L"/c") != std::wstring::npos || line.find(L"-c") != std::wstring::npos) {
-        result.mode = RunMode::Settings;
-    } else if (line.find(L"/p") != std::wstring::npos || line.find(L"-p") != std::wstring::npos) {
-        result.mode = RunMode::Preview;
-    } else {
-        // Кастомный текст — строка, не содержащая флаги.
-        result.customText = line;
-    }
-
-    return result;
+    exitRequested_ = true;
+    PostQuitMessage(0);
 }
 
 // ---------------------------------------------------------------------------
-// Превью: отрисовка в дочернее окно (заглушка).
-// В Этапе 2/3 будет реальная отрисовка через DX12Renderer.
+// Настройки — заглушка Этапа 1.
 // ---------------------------------------------------------------------------
-void ScreensaverApp::PreviewScreensaver(HWND hwnd) {
-    // Заглушка: рисуем тёмный фон в клиентской области окна.
-    HDC hdc = GetDC(hwnd);
 
-    // Тёмно-синий цвет фона (стиль Win11).
-    RECT rc;
-    GetClientRect(hwnd, &rc);
-
-    // FillRect с тёмно-синим цветом.
-    HBRUSH brush = CreateSolidBrush(RGB(20, 30, 60));
-    FillRect(hdc, &rc, brush);
-    DeleteObject(brush);
-
-    ReleaseDC(hwnd, hdc);
-}
-
-// ---------------------------------------------------------------------------
-// Настройки: простое диалоговое окно (заглушка).
-// В Этапе 4/5 будет реальный интерфейс настроек.
-// ---------------------------------------------------------------------------
 void ScreensaverApp::ShowSettings(HWND hwnd) {
-    // Заглушка: MessageBox с текстом "Настройки скринсейвера".
-    MessageBoxW(hwnd, L"Настройки скринсейвера (заглушка)", L"Screensaver Settings", MB_OK);
+    if (hwnd && !IsWindow(hwnd)) {
+        hwnd = nullptr;
+    }
+    MessageBoxW(hwnd,
+                L"Настройки скринсейвера (заглушка).\r\n\r\n"
+                L"Параметры текста и анимации появятся на следующих этапах.",
+                L"Particle Screensaver — настройки",
+                MB_OK | MB_ICONINFORMATION);
 }
 
 // ---------------------------------------------------------------------------
-// Выход из скринсейвера при перехвате ввода.
-// Мгновенное закрытие при WM_KEYDOWN, WM_MOUSEMOVE, WM_LBUTTONDOWN.
+// Запуск и очистка
 // ---------------------------------------------------------------------------
-void ScreensaverApp::HandleInputExit() {
-    // Заглушка: в Этапе 1 просто закрываем окна.
-    // В Этапах 2/3 будет реальная обработка через DX12Renderer.
+
+void ScreensaverApp::ShowError(const std::wstring& message) {
+    OutputDebugStringW((L"[Screensaver] " + message + L"\n").c_str());
+    MessageBoxW(nullptr, message.c_str(), L"Particle Screensaver",
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
 
-// ---------------------------------------------------------------------------
-// RunScreensaver(): перечисление мониторов через EnumDisplayMonitors,
-// создание полноэкранных окон (WS_POPUP, без рамок) для каждого монитора.
-// ---------------------------------------------------------------------------
-void ScreensaverApp::RunScreensaver(HINSTANCE hInstance) {
-    // Перечисление мониторов через EnumDisplayMonitors.
-    int monitorCount = 0;
+void ScreensaverApp::Cleanup() {
+    // Сначала останавливаем GPU-работу и отпускаем swap chains, пока окна живы.
+    statusChannel_.Shutdown();
+    renderer_.Shutdown();
 
-    //回调-функция для EnumDisplayMonitors: считает мониторы.
-    auto monitorCallback = [](HMONITOR hMonitor, HDC hdcMonitor, LPRECT lprcMonitor, LPARAM dwData) -> BOOL {
-        int* count = reinterpret_cast<int*>(dwData);
-        (*count)++;
-        return TRUE;
-    };
+    for (HWND hwnd : windows_) {
+        if (IsWindow(hwnd)) {
+            DestroyWindow(hwnd);
+        }
+    }
+    windows_.clear();
+    previewParent_ = nullptr;
 
-    EnumDisplayMonitors(nullptr, nullptr, monitorCallback, reinterpret_cast<LPARAM>(&monitorCount));
+    if (cursorHidden_) {
+        while (ShowCursor(TRUE) < 0) {
+        }
+        cursorHidden_ = false;
+    }
+}
 
-    // Создаём полноэкранные окна для каждого монитора.
-    // WS_POPUP — без рамок, полноэкранный стиль.
-    for (int i = 0; i < monitorCount; ++i) {
-        // ПолучаемRECT для каждого монитора через EnumDisplayMonitors.
-        // В реальном коде здесь будет CreateWindow с размерами монитора.
+float ScreensaverApp::PrimaryAspectRatio() const {
+    if (windows_.empty()) {
+        return 16.0f / 9.0f;
+    }
+    RECT client = {};
+    if (!GetClientRect(windows_.front(), &client)) {
+        return 16.0f / 9.0f;
+    }
+    const int width = client.right - client.left;
+    const int height = client.bottom - client.top;
+    if (width <= 0 || height <= 0) {
+        return 16.0f / 9.0f;
+    }
+    return static_cast<float>(width) / static_cast<float>(height);
+}
 
-        // Заглушка: создаём окно с WS_POPUP и тёмно-синим фоном.
-        WNDCLASSEX wc = {};
-        wc.cbSize = sizeof(WNDCLASSEX);
-        wc.style = CS_CLASSDC; // class DC для скринсейвера
-        wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
-            switch (msg) {
-                case WM_KEYDOWN:
-                case WM_MOUSEMOVE:
-                case WM_LBUTTONDOWN:
-                    // Мгновенное закрытие при перехвате ввода.
-                    DestroyWindow(hwnd);
-                    return 0;
-                case WM_DESTROY:
-                    PostQuitMessage(0);
-                    return 0;
-                default:
-                    return DefWindowProc(hwnd, msg, wParam, lParam);
-            }
-        };
-        wc.hInstance = hInstance;
-        wc.lpszClassName = L"ScreensaverClass";
+void ScreensaverApp::RunScreensaver(HINSTANCE hInstance, const std::wstring& customText) {
+    hInstance_ = hInstance;
+    customText_ = customText;
+    mode_ = RunMode::Screensaver;
+    exitRequested_ = false;
+    previewParent_ = nullptr;
 
-        // RegisterClass и CreateWindow для каждого монитора.
-        // В Этапе 2/3 будет реальная DX12-отрисовка в этих окнах.
+    if (!RegisterWindowClass(hInstance)) {
+        ShowError(L"Не удалось зарегистрировать класс окна.");
+        return;
     }
 
-    // Заглушка: основной message loop.
-    MSG msg = {};
-    while (GetMessage(&msg, nullptr, 0, 0)) {
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
+    std::vector<RECT> monitors;
+    if (!EnumDisplayMonitors(nullptr, nullptr, EnumMonitorsProc,
+                             reinterpret_cast<LPARAM>(&monitors)) ||
+        monitors.empty()) {
+        ShowError(L"Не удалось перечислить мониторы через EnumDisplayMonitors.");
+        return;
+    }
+
+    // Полноэкранное окно без рамок на каждый монитор.
+    for (const RECT& rect : monitors) {
+        const int width = rect.right - rect.left;
+        const int height = rect.bottom - rect.top;
+        if (width <= 0 || height <= 0) {
+            continue;
+        }
+
+        HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, kWindowClassName,
+                                    L"Particle Screensaver",
+                                    WS_POPUP, // без рамок и заголовка
+                                    rect.left, rect.top, width, height,
+                                    nullptr, nullptr, hInstance, this);
+        if (!hwnd) {
+            ShowError(L"Не удалось создать полноэкранное окно для монитора.");
+            Cleanup();
+            return;
+        }
+        windows_.push_back(hwnd);
+    }
+
+    if (windows_.empty()) {
+        ShowError(L"Не найдено ни одного монитора с ненулевым размером.");
+        Cleanup();
+        return;
+    }
+
+    if (!renderer_.Initialize()) {
+        ShowError(L"Не удалось инициализировать DirectX 12:\n" + renderer_.LastError());
+        Cleanup();
+        return;
+    }
+
+    for (HWND hwnd : windows_) {
+        RECT client = {};
+        GetClientRect(hwnd, &client);
+        const UINT width = static_cast<UINT>(client.right - client.left);
+        const UINT height = static_cast<UINT>(client.bottom - client.top);
+
+        UINT index = 0;
+        if (!renderer_.AddSwapChain(hwnd, width, height, &index)) {
+            ShowError(L"Не удалось создать swap chain:\n" + renderer_.LastError());
+            Cleanup();
+            return;
+        }
+    }
+
+    // Курсор скрываем только в полноэкранном режиме.
+    while (ShowCursor(FALSE) >= 0) {
+    }
+    cursorHidden_ = true;
+
+    for (HWND hwnd : windows_) {
+        ShowWindow(hwnd, SW_SHOW);
+    }
+    SetForegroundWindow(windows_.front());
+    SetFocus(windows_.front());
+
+    if (!particles_.Initialize(customText_, PrimaryAspectRatio())) {
+        ShowError(L"Не удалось инициализировать текстовую анимацию:\n" + particles_.LastError());
+        Cleanup();
+        return;
+    }
+    if (!statusChannel_.Initialize()) {
+        // IPC — необязательная возможность: без него скринсейвер работает как обычно.
+        OutputDebugStringW((L"[Screensaver] IPC status channel unavailable: " +
+                            statusChannel_.LastError() + L"\n").c_str());
+    }
+    RenderLoop();
+    Cleanup();
+}
+
+// ---------------------------------------------------------------------------
+// Превью: дочернее окно внутри HWND, переданного через /p <HWND>.
+// ---------------------------------------------------------------------------
+
+void ScreensaverApp::PreviewScreensaver(HWND parentHwnd, HINSTANCE hInstance,
+                                        const std::wstring& customText) {
+    hInstance_ = hInstance;
+    customText_ = customText;
+    mode_ = RunMode::Preview;
+    exitRequested_ = false;
+    previewParent_ = parentHwnd;
+
+    // Без корректного родителя превью показать некуда.
+    if (!parentHwnd || !IsWindow(parentHwnd)) {
+        Cleanup();
+        return;
+    }
+
+    if (!RegisterWindowClass(hInstance)) {
+        ShowError(L"Не удалось зарегистрировать класс окна.");
+        return;
+    }
+
+    RECT parentRect = {};
+    GetClientRect(parentHwnd, &parentRect);
+    int width = parentRect.right - parentRect.left;
+    int height = parentRect.bottom - parentRect.top;
+    if (width < 1) {
+        width = 1;
+    }
+    if (height < 1) {
+        height = 1;
+    }
+
+    HWND child = CreateWindowExW(0, kWindowClassName, L"", WS_CHILD | WS_VISIBLE,
+                                 0, 0, width, height,
+                                 parentHwnd, nullptr, hInstance, this);
+    if (!child) {
+        ShowError(L"Не удалось создать дочернее окно превью.");
+        Cleanup();
+        return;
+    }
+    windows_.push_back(child);
+
+    if (!renderer_.Initialize()) {
+        ShowError(L"Не удалось инициализировать DirectX 12:\n" + renderer_.LastError());
+        Cleanup();
+        return;
+    }
+
+    UINT index = 0;
+    if (!renderer_.AddSwapChain(child, static_cast<UINT>(width), static_cast<UINT>(height),
+                                &index)) {
+        ShowError(L"Не удалось создать swap chain для превью:\n" + renderer_.LastError());
+        Cleanup();
+        return;
+    }
+
+    if (!particles_.Initialize(customText_, PrimaryAspectRatio())) {
+        ShowError(L"Не удалось инициализировать текстовую анимацию:\n" + particles_.LastError());
+        Cleanup();
+        return;
+    }
+    if (!statusChannel_.Initialize()) {
+        OutputDebugStringW((L"[Screensaver] IPC status channel unavailable: " +
+                            statusChannel_.LastError() + L"\n").c_str());
+    }
+    RenderLoop();
+    Cleanup();
+}
+
+// ---------------------------------------------------------------------------
+// Основной цикл: сообщения Win32 + кадр DX12 (очистка тёмно-синим).
+// Present(1, 0) синхронизирует цикл с вертикальной развёрткой.
+// ---------------------------------------------------------------------------
+
+void ScreensaverApp::RenderLoop() {
+    LARGE_INTEGER frequency = {};
+    LARGE_INTEGER previousCounter = {};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&previousCounter);
+    float elapsedSeconds = 0.0f;
+
+    while (!exitRequested_) {
+        MSG msg = {};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                exitRequested_ = true;
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (exitRequested_) {
+            break;
+        }
+
+        // Дельта времени реального таймера; длинные паузы ограничиваем,
+        // чтобы после сна/диалога частицы не делали рывок.
+        LARGE_INTEGER nowCounter = {};
+        QueryPerformanceCounter(&nowCounter);
+        float deltaSeconds = 0.0f;
+        if (frequency.QuadPart > 0) {
+            const double seconds =
+                static_cast<double>(nowCounter.QuadPart - previousCounter.QuadPart) /
+                static_cast<double>(frequency.QuadPart);
+            deltaSeconds = static_cast<float>(seconds);
+        }
+        previousCounter = nowCounter;
+        if (deltaSeconds < 0.0f) {
+            deltaSeconds = 0.0f;
+        }
+        if (deltaSeconds > 0.1f) {
+            deltaSeconds = 0.1f;
+        }
+        elapsedSeconds += deltaSeconds;
+        // Превью живёт внутри чужого окна: следим за его размером и закрытием.
+        if (mode_ == RunMode::Preview) {
+            if (!previewParent_ || !IsWindow(previewParent_) || windows_.empty() ||
+                !IsWindow(windows_.front())) {
+                exitRequested_ = true;
+                break;
+            }
+
+            RECT parentRect = {};
+            if (!GetClientRect(previewParent_, &parentRect)) {
+                exitRequested_ = true;
+                break;
+            }
+            int width = parentRect.right - parentRect.left;
+            int height = parentRect.bottom - parentRect.top;
+            if (width < 1) {
+                width = 1;
+            }
+            if (height < 1) {
+                height = 1;
+            }
+
+            RECT childRect = {};
+            GetClientRect(windows_.front(), &childRect);
+            const int childWidth = childRect.right - childRect.left;
+            const int childHeight = childRect.bottom - childRect.top;
+            if (childWidth != width || childHeight != height) {
+                SetWindowPos(windows_.front(), nullptr, 0, 0, width, height,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+                if (!renderer_.ResizeSwapChain(0, static_cast<UINT>(width),
+                                                static_cast<UINT>(height))) {
+                    ShowError(L"Не удалось изменить размер превью:\n" + renderer_.LastError());
+                    break;
+                }
+            }
+        }
+
+        // Этап 5: новый статус от dsh через разделяемую память.
+        std::wstring incomingStatus;
+        if (statusChannel_.Poll(incomingStatus)) {
+            particles_.SetExternalStatus(incomingStatus);
+        }
+
+        if (!particles_.Update(deltaSeconds, PrimaryAspectRatio())) {
+            ShowError(L"Ошибка текстовой анимации:\n" + particles_.LastError());
+            break;
+        }
+        if (!renderer_.RenderFrame(elapsedSeconds, particles_.Instances(),
+                                    particles_.InstanceCount())) {
+            ShowError(L"Ошибка рендеринга DirectX 12:\n" + renderer_.LastError());
+            break;
+        }
     }
 }

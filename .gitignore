@@ -1,0 +1,8 @@
+build/
+.signing/
+.vs/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.vcxproj.user

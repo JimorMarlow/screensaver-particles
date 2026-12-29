@@ -1,70 +1,76 @@
 #pragma once
 
 // ============================================================================
-// ScreensaverApp — базовый класс приложения скринсейвера (Этап 1: каркас).
-// Модульная архитектура: DX12Renderer и ParticleSystem будут добавлены
-// в Этапах 2/3 как отдельные классы; здесь только Win32-каркас и логика.
+// ScreensaverApp — приложение-скринсейвер (Win32 + DX12).
+// Этап 1: режимы /s, /c, /p, окна на всех мониторах, выход по вводу.
+// Этап 2: DX12Renderer (device, queue, swap chains, RTV, clear).
+// ParticleSystem и текстовые состояния подключаются на Этапах 3–4.
 // ============================================================================
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 
 #include <windows.h>
 #include <string>
+#include <vector>
 
-// Режимы запуска скринсейвера (парсинг аргументов командной строки):
-//   /s — запуск скринсейвера (по умолчанию, если аргументов нет)
-//   /c — настройки (простое диалоговое окно-заглушка)
-//   /p — превью (отрисовка в дочернее окно-заглушка)
+#include "dx12_renderer.h"
+#include "status_channel.h"
+
+// Режимы запуска скринсейвера (аргументы /s, /c, /p):
+//   /s — запуск полноэкранных окон на всех мониторах (режим по умолчанию)
+//   /c — настройки: простое диалоговое окно-заглушка
+//   /p <HWND> — превью: дочернее окно внутри окна панели настроек Windows
 enum class RunMode {
-    Screensaver = 0, // запуск полноэкранных окон на всех мониторах
-    Settings,        // /c: ShowSettings(HWND) — диалоговое окно
-    Preview          // /p: PreviewScreensaver(HWND) — дочернее окно превью
+    Screensaver = 0,
+    Settings,
+    Preview
 };
 
-// Структура аргументов командной строки.
+// Разобранные аргументы командной строки.
 struct ScreensaverArgs {
     RunMode mode = RunMode::Screensaver;
-    std::wstring customText; // кастомный текст для Этапа 4 (пока не используется)
-    int monitorCount = 0;    // число мониторов, обнаружено в RunScreensaver()
+    HWND previewParent = nullptr;  // /p <HWND>: родительское окно превью
+    HWND settingsParent = nullptr; // /c:<HWND>: владелец окна настроек
+    std::wstring customText;       // произвольные не-флаговые слова (задел на Этап 4)
 };
 
-// ScreensaverApp — основной класс приложения.
-// В Этапе 1 содержит только:
-//   - парсинг аргументов (ParseArgs)
-//   - заглушки PreviewScreensaver и ShowSettings
-//   - RunScreensaver с перечислением мониторов через EnumDisplayMonitors
-//   - полноэкранные окна (WS_POPUP, без рамок) для каждого монитора
-//   - перехват ввода для выхода (WM_KEYDOWN, WM_MOUSEMOVE, WM_LBUTTONDOWN)
+// ScreensaverApp — единственный экземпляр на процесс.
 class ScreensaverApp {
 public:
-    // Парсинг аргументов командной строки.
-    // В Windows-скринсейверах аргументы приходят от Windows как
-    // "hwnd:param" или просто параметр. Здесь парсим классический
-    // формат argc/argv из wWinMain для тестирования, и ALSO
-    // парсим Win32-аргументы (lpCmdLine) при запуске из Windows.
+    // Парсинг аргументов. Поддерживаются /s, /c, /c:<HWND>, /p <HWND>,
+    // /p:<HWND> и те же формы с дефисом.
     static ScreensaverArgs ParseArgs(int argc, wchar_t** argv);
-
-    // Парсинг аргумента из lpCmdLine (реальный запуск из Windows).
     static ScreensaverArgs ParseCmdLine(const wchar_t* cmdLine);
 
-    // Запуск скринсейвера: перечисление мониторов через EnumDisplayMonitors,
-    // создание полноэкранных окон (WS_POPUP) для каждого монитора.
-    void RunScreensaver(HINSTANCE hInstance);
+    // Полноэкранный скринсейвер: EnumDisplayMonitors -> WS_POPUP-окно
+    // на каждый монитор -> общий DX12Renderer -> цикл рендеринга.
+    void RunScreensaver(HINSTANCE hInstance, const std::wstring& customText);
 
-    // Превью: отрисовка в дочернее окно (заглушка).
-    static void PreviewScreensaver(HWND hwnd);
+    // Превью в дочернем окне переданного родителя (режим /p).
+    void PreviewScreensaver(HWND parentHwnd, HINSTANCE hInstance, const std::wstring& customText);
 
-    // Настройки: простое диалоговое окно (заглушка).
-    static void ShowSettings(HWND hwnd);
-
-    // Выход из скринсейвера при перехвате ввода.
-    // WM_KEYDOWN, WM_MOUSEMOVE, WM_LBUTTONDOWN — мгновенное закрытие.
-    static void HandleInputExit();
+    // Настройки: простое модальное диалоговое окно (заглушка Этапа 1).
+    void ShowSettings(HWND hwnd);
 
 private:
-    ScreensaverArgs args_;
+    static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    bool RegisterWindowClass(HINSTANCE hInstance);
+    void RenderLoop();
+    void RequestExit();
+    void Cleanup();
+    void ShowError(const std::wstring& message);
+    float PrimaryAspectRatio() const;
 
-    // Статические данные для обработки аргументов.
-    struct ArgParser {
-        RunMode mode;
-        std::wstring customText;
-    };
+    HINSTANCE hInstance_ = nullptr;
+    RunMode mode_ = RunMode::Screensaver;
+    std::wstring customText_;
+    status_ipc::StatusChannel statusChannel_;
+    ParticleSystem particles_;
+    DX12Renderer renderer_;
+    std::vector<HWND> windows_;
+    HWND previewParent_ = nullptr;
+    bool exitRequested_ = false;
+    bool cursorHidden_ = false;
 };

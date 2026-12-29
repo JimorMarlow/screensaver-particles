@@ -1,75 +1,40 @@
 // ============================================================================
-// main.cpp — точка входа wWinMain и парсинг аргументов (/s, /c, /p).
-// Этап 1: базовая архитектура и Win32 (каркас).
-// Модульная архитектура: DX12Renderer и ParticleSystem будут добавлены
-// в Этапах 2/3 как отдельные классы.
+// main.cpp — точка входа wWinMain и разбор аргументов (/s, /c, /p).
+// Этап 1: Win32-каркас. Этап 2: подключён DX12Renderer.
 // ============================================================================
 
 #include <windows.h>
+
 #include "screensaver_app.h"
 
-// ---------------------------------------------------------------------------
-// wWinMain — точка входа для Windows-скринсейвера.
-// Windows передаёт скринсейверу параметр как строку в lpCmdLine.
-// Формат аргументов: "/s", "/c", "/p" или кастомный текст.
-// ---------------------------------------------------------------------------
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int nCmdShow) {
-    // Парсим аргумент из lpCmdLine (реальный запуск из Windows).
-    ScreensaverArgs args = ScreensaverApp::ParseCmdLine(pCmdLine);
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR pCmdLine, int) {
+    // COM нужен WIC (текстовая маска DirectWrite/Direct2D -> WIC-битмап).
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-    // По умолчанию — запуск скринсейвера (/s или без аргумента).
-    switch (args.mode) {
-        case RunMode::Screensaver:
-            // Запуск полноэкранных окон на всех мониторах.
-            // RunScreensaver(): перечисление мониторов через EnumDisplayMonitors,
-            // создание полноэкранных окон (WS_POPUP) для каждого монитора.
-            ScreensaverApp app;
-            app.RunScreensaver(hInstance);
-            break;
-
-        case RunMode::Settings:
-            // Настройки: простое диалоговое окно (заглушка).
-            // ShowSettings(HWND): MessageBox с текстом "Настройки скринсейвера".
-            HWND settingsHwnd = CreateWindowW(
-                L"ScreensaverClass",
-                L"Screensaver Settings",
-                WS_OVERLAPPEDWINDOW,
-                CW_USEDEFAULT, CW_USEDEFAULT, 400, 300,
-                nullptr, nullptr, hInstance, nullptr);
-
-            if (settingsHwnd) {
-                ShowSettings(settingsHwnd);
-                // Message loop для диалогового окна.
-                MSG msg = {};
-                while (GetMessage(&msg, nullptr, 0, 0)) {
-                    TranslateMessage(&msg);
-                    DispatchMessage(&msg);
-                }
-            }
-            break;
-
-        case RunMode::Preview:
-            // Превью: отрисовка в дочернее окно (заглушка).
-            // PreviewScreensaver(HWND): тёмно-синий фон в клиентской области.
-            HWND previewHwnd = CreateWindowW(
-                L"ScreensaverClass",
-                L"Screensaver Preview",
-                WS_OVERLAPPEDWINDOW,
-                CW_USEDEFAULT, CW_USEDEFAULT, 600, 400,
-                nullptr, nullptr, hInstance, nullptr);
-
-            if (previewHwnd) {
-                ShowWindow(previewHwnd, nCmdShow);
-                PreviewScreensaver(previewHwnd);
-                // Message loop для превью-окна.
-                MSG msg = {};
-                while (GetMessage(&msg, nullptr, 0, 0)) {
-                    TranslateMessage(&msg);
-                    DispatchMessage(&msg);
-                }
-            }
-            break;
+    // Корректные координаты и размеры окон на мониторах с разным DPI.
+    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+        SetProcessDPIAware(); // запасной вариант для старых версий Windows
     }
 
+    const ScreensaverArgs args = ScreensaverApp::ParseCmdLine(pCmdLine);
+    ScreensaverApp app;
+
+    switch (args.mode) {
+    case RunMode::Screensaver:
+        app.RunScreensaver(hInstance, args.customText);
+        break;
+
+    case RunMode::Preview:
+        app.PreviewScreensaver(args.previewParent, hInstance, args.customText);
+        break;
+
+    case RunMode::Settings:
+        app.ShowSettings(args.settingsParent);
+        break;
+    }
+
+    if (SUCCEEDED(comResult)) {
+        CoUninitialize();
+    }
     return 0;
 }
