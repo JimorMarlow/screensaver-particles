@@ -50,9 +50,10 @@ public:
     // Меняет размер swap chain и всех off-screen целей при WM_SIZE.
     bool ResizeSwapChain(UINT index, UINT width, UINT height);
 
-    // Один кадр: очистка сцены, частицы, bright-pass, гауссов blur, composite
-    // в back buffer и Present. elapsedSeconds используется шейдерами (время).
-    bool RenderFrame(float elapsedSeconds, const ParticleInstance* instances, UINT instanceCount);
+    // Один кадр: очистка сцены, фоновые ленты (alpha-blend), частицы поверх
+    // (additive), bright-pass, гауссов blur, composite в back buffer и Present.
+    bool RenderFrame(float elapsedSeconds, const ParticleInstance* instances, UINT instanceCount,
+                     const ParticleInstance* ribbonInstances, UINT ribbonInstanceCount);
 
     // Индекс цели по HWND или -1, если окно не принадлежит рендереру.
     int FindSwapChain(HWND hwnd) const;
@@ -130,6 +131,7 @@ private:
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> particlePipeline_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> ribbonPipeline_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> brightPassPipeline_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> blurHorizontalPipeline_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> blurVerticalPipeline_;

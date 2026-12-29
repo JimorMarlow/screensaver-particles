@@ -5,6 +5,7 @@
 #include "particle_system.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
@@ -18,9 +19,11 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr int kMoteCount = 420;
-// Дополнительные частицы проявляются только в FORMING/SHOWING/SCATTERING:
-// 772 базовых слота + 828 = 1600 частиц на тексте.
-constexpr UINT kExtraTextParticles = 828;
+// На тексте всегда 1600 частиц: 420 motes + 1180 дополнительных.
+// Раньше 352 из них были бусинами лент; теперь ленты — отдельный фоновый
+// слой, а текст остаётся такой же плотности.
+constexpr UINT kTextParticleCount = 1600;
+constexpr UINT kExtraTextParticles = kTextParticleCount - kMoteCount;
 
 const XMFLOAT3 kParticlePalette[] = {
     {0.055f, 0.260f, 1.00f}, // azure
@@ -32,6 +35,22 @@ const XMFLOAT3 kParticlePalette[] = {
     {0.500f, 0.780f, 1.00f}, // pale highlight
 };
 constexpr int kPaletteWeights[] = {22, 24, 22, 14, 10, 5, 3};
+
+// Десять тёмных оттенков для случайной темы фоновых лент (линейный RGB).
+const XMFLOAT3 kRibbonPalette[] = {
+    {0.10f, 0.22f, 0.55f}, // полночный синий
+    {0.30f, 0.14f, 0.56f}, // королевский фиолетовый
+    {0.04f, 0.38f, 0.28f}, // тёмный изумруд
+    {0.04f, 0.34f, 0.44f}, // глубокая бирюза
+    {0.46f, 0.08f, 0.18f}, // бордо
+    {0.48f, 0.25f, 0.06f}, // тёмный янтарь
+    {0.42f, 0.15f, 0.30f}, // сливовый
+    {0.12f, 0.32f, 0.52f}, // стальной синий
+    {0.34f, 0.30f, 0.10f}, // тёмное оливковое золото
+    {0.30f, 0.10f, 0.38f}, // баклажановый
+};
+constexpr int kRibbonPaletteSize = static_cast<int>(sizeof(kRibbonPalette) / sizeof(kRibbonPalette[0]));
+static_assert(kRibbonPaletteSize == 10, "Ribbon palette must contain ten colors");
 
 // Тайминги FSM из плана (секунды).
 constexpr float kIdleMinDuration = 10.0f;
@@ -91,6 +110,7 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
     motes_.clear();
     ribbons_.clear();
     freeInstances_.clear();
+    ribbonInstances_.clear();
     instances_.clear();
     textSlots_.clear();
     time_ = 0.0f;
@@ -99,6 +119,8 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
     customText_ = customText;
     externalStatus_.clear();
     forceQuickNextCycle_ = false;
+    ribbonThemeIndex_ = -1;
+    ribbonThemeBagPos_ = 10;
     lastError_.clear();
     aspect_ = std::clamp(aspectRatio, 0.1f, 10.0f);
 
@@ -111,45 +133,7 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
     rng_.seed((static_cast<std::uint32_t>(rd()) << 1) ^
               static_cast<std::uint32_t>(rd()) ^ 0x9E3779B9u);
     idleDuration_ = RandRange(rng_, kIdleMinDuration, kIdleMaxDuration);
-
-    // --- Ленты: несколько длинных S-образных кривых Безье -------------------
-    auto addRibbon = [this](XMFLOAT2 p0, XMFLOAT2 p1, XMFLOAT2 p2, XMFLOAT2 p3,
-                            float halfWidth, float stretch, float speed, float phase,
-                            float wobbleAmp, float wobbleFreq, float wobbleSpeed,
-                            float alpha, XMFLOAT3 tint, int beads) {
-        Ribbon r = {};
-        r.p0 = p0;
-        r.p1 = p1;
-        r.p2 = p2;
-        r.p3 = p3;
-        r.halfWidth = halfWidth;
-        r.stretch = stretch;
-        r.speed = speed;
-        r.phase = phase;
-        r.wobbleAmp = wobbleAmp;
-        r.wobbleFreq = wobbleFreq;
-        r.wobbleSpeed = wobbleSpeed;
-        r.alpha = alpha;
-        r.color = {tint.x, tint.y, tint.z, 1.0f};
-        r.beads = beads;
-        ribbons_.push_back(r);
-    };
-
-    addRibbon({-0.98f, -0.36f}, {-0.42f, 0.62f}, {0.16f, -0.58f}, {0.98f, 0.18f},
-              0.042f, 4.4f, 0.032f, 0.10f, 0.022f, 1.4f, 0.42f, 0.060f,
-              {0.045f, 0.30f, 1.0f}, 84);
-    addRibbon({-0.94f, 0.28f}, {-0.48f, 0.92f}, {0.35f, 0.92f}, {0.94f, 0.10f},
-              0.031f, 4.1f, 0.038f, 0.45f, 0.020f, 1.2f, 0.36f, 0.050f,
-              {0.060f, 0.46f, 1.0f}, 72);
-    addRibbon({-0.95f, -0.58f}, {-0.40f, -0.96f}, {0.42f, -0.72f}, {0.94f, -0.12f},
-              0.028f, 3.8f, 0.030f, 0.72f, 0.018f, 1.5f, 0.30f, 0.047f,
-              {0.120f, 0.24f, 1.0f}, 72);
-    addRibbon({-0.25f, -0.92f}, {0.15f, -0.25f}, {0.25f, 0.25f}, {0.88f, 0.88f},
-              0.024f, 3.6f, 0.048f, 0.25f, 0.015f, 1.7f, 0.48f, 0.041f,
-              {0.050f, 0.42f, 1.0f}, 64);
-    addRibbon({-0.86f, -0.08f}, {-0.25f, 0.45f}, {0.32f, -0.35f}, {0.84f, 0.45f},
-              0.019f, 4.2f, 0.052f, 0.60f, 0.014f, 1.6f, 0.50f, 0.038f,
-              {0.220f, 0.34f, 1.0f}, 60);
+    RebuildRibbons();
 
     // --- Частицы: пыль, боке и яркие искры (палитра не меняется) -----------
     motes_.reserve(kMoteCount);
@@ -215,7 +199,73 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
 
     BuildFreeFlightInstances(0.0f);
     instances_ = freeInstances_;
+    BuildRibbonInstances(0.0f);
     return true;
+}
+
+void ParticleSystem::RebuildRibbons() {
+    static constexpr float kRows[5] = {-0.56f, -0.28f, 0.0f, 0.28f, 0.56f};
+    static constexpr int kBeadCounts[5] = {84, 72, 72, 64, 60};
+    static constexpr float kHalfWidths[5] = {0.040f, 0.031f, 0.027f, 0.023f, 0.019f};
+
+    // Случайная перестановка всех десяти цветов: каждый следующий цикл
+    // отличается от предыдущего, а за десять циклов видны все оттенки.
+    if (ribbonThemeBagPos_ >= kRibbonPaletteSize) {
+        for (int i = 0; i < kRibbonPaletteSize; ++i) {
+            ribbonThemeBag_[i] = i;
+        }
+        std::shuffle(ribbonThemeBag_, ribbonThemeBag_ + kRibbonPaletteSize, rng_);
+        if (ribbonThemeBag_[0] == ribbonThemeIndex_) {
+            const int swapTheme = ribbonThemeBag_[0];
+            ribbonThemeBag_[0] = ribbonThemeBag_[1];
+            ribbonThemeBag_[1] = swapTheme;
+        }
+        ribbonThemeBagPos_ = 0;
+    }
+    const int nextTheme = ribbonThemeBag_[ribbonThemeBagPos_++];
+    ribbonThemeIndex_ = nextTheme;
+    const XMFLOAT3 theme = kRibbonPalette[nextTheme];
+
+    std::array<int, 5> rowOrder = {0, 1, 2, 3, 4};
+    std::shuffle(rowOrder.begin(), rowOrder.end(), rng_);
+    ribbons_.clear();
+    ribbons_.reserve(5);
+    for (int i = 0; i < 5; ++i) {
+        const float centerY = kRows[rowOrder[i]] + RandRange(rng_, -0.13f, 0.13f);
+        const float tilt = RandRange(rng_, -0.34f, 0.34f);
+        const float y0 = std::clamp(centerY - tilt, -0.94f, 0.94f);
+        const float y3 = std::clamp(centerY + tilt, -0.94f, 0.94f);
+        const float x0 = RandRange(rng_, -1.06f, -0.96f);
+        const float x3 = RandRange(rng_, 0.96f, 1.06f);
+        const float x1 = RandRange(rng_, -0.62f, -0.14f);
+        const float x2 = RandRange(rng_, 0.14f, 0.62f);
+        const float chord1 = y0 + (y3 - y0) * ((x1 - x0) / (x3 - x0));
+        const float chord2 = y0 + (y3 - y0) * ((x2 - x0) / (x3 - x0));
+
+        // Контрольные точки уходят в противоположные стороны от хорды:
+        // получаем выразительную S-образную волну с большой амплитудой.
+        const float side = (Rand01(rng_) < 0.5f) ? 1.0f : -1.0f;
+        const float amplitude1 = RandRange(rng_, 0.72f, 1.22f);
+        const float amplitude2 = RandRange(rng_, 0.58f, 1.06f);
+
+        Ribbon r = {};
+        r.p0 = {x0, y0};
+        r.p1 = {x1, std::clamp(chord1 + side * amplitude1, -1.38f, 1.38f)};
+        r.p2 = {x2, std::clamp(chord2 - side * amplitude2, -1.38f, 1.38f)};
+        r.p3 = {x3, y3};
+        r.halfWidth = kHalfWidths[i] * RandRange(rng_, 0.90f, 1.10f);
+        r.stretch = RandRange(rng_, 3.9f, 4.8f);
+        r.speed = RandRange(rng_, 0.028f, 0.048f) * (Rand01(rng_) < 0.5f ? -1.0f : 1.0f);
+        r.phase = Rand01(rng_);
+        r.wobbleAmp = RandRange(rng_, 0.024f, 0.050f);
+        r.wobbleFreq = RandRange(rng_, 1.0f, 2.0f);
+        r.wobbleSpeed = RandRange(rng_, 0.28f, 0.52f) * (Rand01(rng_) < 0.5f ? -1.0f : 1.0f);
+        r.alpha = RandRange(rng_, 0.045f, 0.064f);
+        const float shade = RandRange(rng_, 0.80f, 1.08f);
+        r.color = {theme.x * shade, theme.y * shade, theme.z * shade, 1.0f};
+        r.beads = kBeadCounts[i];
+        ribbons_.push_back(r);
+    }
 }
 
 XMFLOAT2 ParticleSystem::BezierPoint(const Ribbon& ribbon, float s) {
@@ -252,7 +302,7 @@ void ParticleSystem::AdvanceFreeFlight(float deltaSeconds) {
 
 void ParticleSystem::BuildFreeFlightInstances(float fade) {
     freeInstances_.clear();
-    freeInstances_.reserve(motes_.size() + 512);
+    freeInstances_.reserve(motes_.size());
     fade = std::clamp(fade, 0.0f, 1.0f);
 
     // --- Обычные частицы ----------------------------------------------------
@@ -275,8 +325,14 @@ void ParticleSystem::BuildFreeFlightInstances(float fade) {
         instance.direction = {1.0f, 0.0f};
         freeInstances_.push_back(instance);
     }
+}
 
-    // --- Частицы-ленты (включая невидимые концы: для FSM это стабильные слоты) --
+void ParticleSystem::BuildRibbonInstances(float fade) {
+    ribbonInstances_.clear();
+    ribbonInstances_.reserve(512);
+    fade = std::clamp(fade, 0.0f, 1.0f);
+
+    // --- Бусины фоновых лент (отдельный слой, рисуется до частиц) -----------
     for (const Ribbon& r : ribbons_) {
         if (r.beads <= 0) {
             continue;
@@ -327,7 +383,7 @@ void ParticleSystem::BuildFreeFlightInstances(float fade) {
             instance.halfLength = halfLength;
             instance.color = {r.color.x, r.color.y, r.color.z, alpha};
             instance.direction = bentTangent;
-            freeInstances_.push_back(instance); // даже при alpha == 0 — стабильный слот
+            ribbonInstances_.push_back(instance);
         }
     }
 }
@@ -618,6 +674,10 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
             } else {
                 idleDuration_ = RandRange(rng_, kIdleMinDuration, kIdleMaxDuration);
             }
+            // Показ текста завершён: в следующем IDLE ленты получают новый
+            // случайный цвет и новую, более изогнутую форму. Они проявятся
+            // из нулевой прозрачности, поэтому смены темы не видно рывком.
+            RebuildRibbons();
             BuildFreeFlightInstances(0.0f);
             instances_ = freeInstances_;
         } else {
@@ -625,6 +685,15 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
         }
         break;
     }
+
+    float ribbonFade = 1.0f;
+    if (phase_ == Phase::Idle) {
+        const float fadeDuration = std::max(0.001f, std::min(kIdleFadeInDuration, idleDuration_));
+        ribbonFade = SmoothStep(0.0f, fadeDuration, stateTime_);
+    } else if (phase_ == Phase::Scattering) {
+        ribbonFade = 1.0f - SmoothStep(0.0f, 1.0f, stateTime_ / kScatteringDuration);
+    }
+    BuildRibbonInstances(ribbonFade);
 
     return true;
 }

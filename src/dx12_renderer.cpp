@@ -172,6 +172,7 @@ void DX12Renderer::Shutdown() {
     }
 
     particlePipeline_.Reset();
+    ribbonPipeline_.Reset();
     brightPassPipeline_.Reset();
     blurHorizontalPipeline_.Reset();
     blurVerticalPipeline_.Reset();
@@ -434,6 +435,17 @@ bool DX12Renderer::CreatePipelineStates() {
     additive.LogicOp = D3D12_LOGIC_OP_NOOP;
     additive.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 
+    // Ленты рисуются ДО частиц обычным alpha-blend (premultiplied):
+    // полупрозрачный тёмный фон, поверх которого аддитивно светятся частицы.
+    D3D12_BLEND_DESC ribbonBlend = additiveBlend;
+    D3D12_RENDER_TARGET_BLEND_DESC& ribbonTarget = ribbonBlend.RenderTarget[0];
+    ribbonTarget.SrcBlend = D3D12_BLEND_ONE;
+    ribbonTarget.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    ribbonTarget.BlendOp = D3D12_BLEND_OP_ADD;
+    ribbonTarget.SrcBlendAlpha = D3D12_BLEND_ONE;
+    ribbonTarget.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+    ribbonTarget.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+
     D3D12_BLEND_DESC opaqueBlend = {};
     opaqueBlend.AlphaToCoverageEnable = FALSE;
     opaqueBlend.IndependentBlendEnable = FALSE;
@@ -475,6 +487,12 @@ bool DX12Renderer::CreatePipelineStates() {
     HRESULT hr = device_->CreateGraphicsPipelineState(&particleDesc, IID_PPV_ARGS(&particlePipeline_));
     if (FAILED(hr)) {
         return Fail(hr, L"CreateGraphicsPipelineState(particles)");
+    }
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC ribbonDesc = particleDesc;
+    ribbonDesc.BlendState = ribbonBlend;
+    hr = device_->CreateGraphicsPipelineState(&ribbonDesc, IID_PPV_ARGS(&ribbonPipeline_));
+    if (FAILED(hr)) {
+        return Fail(hr, L"CreateGraphicsPipelineState(ribbons)");
     }
 
     // --- Полноэкранные пост-конвейеры ---------------------------------------
@@ -687,7 +705,7 @@ bool DX12Renderer::CreateOffscreenTargets(SwapChainTarget& target) {
 
 bool DX12Renderer::AddSwapChain(HWND hwnd, UINT width, UINT height, UINT* outIndex) {
     if (!device_ || !queue_ || !factory_ || !rtvHeap_ || !cbvSrvUavHeap_ ||
-        !rootSignature_ || !particlePipeline_) {
+        !rootSignature_ || !particlePipeline_ || !ribbonPipeline_) {
         lastError_ = L"Рендерер не инициализирован.";
         return false;
     }
@@ -794,15 +812,21 @@ bool DX12Renderer::ResizeSwapChain(UINT index, UINT width, UINT height) {
 }
 
 bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* instances,
-                               UINT instanceCount) {
+                               UINT instanceCount, const ParticleInstance* ribbonInstances,
+                               UINT ribbonInstanceCount) {
     if (!commandList_ || !queue_ || !fence_ || !rootSignature_ || !particlePipeline_ ||
+        !ribbonPipeline_ ||
         targets_.empty()) {
         return true;
     }
     if (!instances) {
         instanceCount = 0;
     }
-    if (instanceCount > kMaxParticleInstances) {
+    if (!ribbonInstances) {
+        ribbonInstanceCount = 0;
+    }
+    const UINT totalInstanceCount = instanceCount + ribbonInstanceCount;
+    if (totalInstanceCount > kMaxParticleInstances) {
         lastError_ = L"ParticleSystem вернула больше экземпляров, чем вмещает upload-буфер.";
         return false;
     }
@@ -832,6 +856,10 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
         std::memcpy(mappedParticleInstances_[frameIndex_], instances,
                     static_cast<size_t>(instanceCount) * sizeof(ParticleInstance));
     }
+    if (ribbonInstanceCount > 0) {
+        std::memcpy(mappedParticleInstances_[frameIndex_] + instanceCount, ribbonInstances,
+                    static_cast<size_t>(ribbonInstanceCount) * sizeof(ParticleInstance));
+    }
 
     // Для каждого окна — свои матрицы проекции (аспект) и размеры целей.
     for (size_t i = 0; i < targets_.size(); ++i) {
@@ -843,7 +871,7 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
 
         const float width = static_cast<float>(target.width);
         const float height = static_cast<float>(target.height);
-        data.time = {elapsedSeconds, 0.0f, width / height, static_cast<float>(instanceCount)};
+        data.time = {elapsedSeconds, 0.0f, width / height, static_cast<float>(totalInstanceCount)};
         data.viewport = {width, height, 1.0f / width, 1.0f / height};
         data.bloom = {1.25f, 0.14f, 0.10f, 2.0f}; // intensity, threshold, knee, blur radius
         data.post = {1.0f / width, 1.0f / height,
@@ -859,14 +887,6 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
     commandList_->SetDescriptorHeaps(1, heaps);
     commandList_->SetGraphicsRootSignature(rootSignature_.Get());
     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-    if (instanceCount > 0) {
-        D3D12_VERTEX_BUFFER_VIEW particleView = {};
-        particleView.BufferLocation = particleInstanceUpload_[frameIndex_]->GetGPUVirtualAddress();
-        particleView.SizeInBytes = instanceCount * sizeof(ParticleInstance);
-        particleView.StrideInBytes = sizeof(ParticleInstance);
-        commandList_->IASetVertexBuffers(1, 1, &particleView); // input slot 1, per-instance
-    }
 
     auto setViewport = [this](UINT width, UINT height) {
         D3D12_VIEWPORT viewport = {};
@@ -894,7 +914,7 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
                 kConstantBufferStride;
         commandList_->SetGraphicsRootConstantBufferView(0, cbAddress);
 
-        // === 1. Сцена: очистка + частицы ====================================
+        // === 1. Сцена: очистка + фоновые ленты + частицы ===================
         AddTransition(commandList_.Get(), target.scene.Get(),
                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                       D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -911,9 +931,26 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
         commandList_->ClearRenderTargetView(sceneRtv, clearColor, 0, nullptr);
         setViewport(target.width, target.height);
 
+        commandList_->SetGraphicsRootDescriptorTable(1, SrvGpuHandle(target.srvBase));
+        const D3D12_GPU_VIRTUAL_ADDRESS instanceBase =
+            particleInstanceUpload_[frameIndex_]->GetGPUVirtualAddress();
+        if (ribbonInstanceCount > 0) {
+            D3D12_VERTEX_BUFFER_VIEW ribbonView = {};
+            ribbonView.BufferLocation = instanceBase +
+                static_cast<UINT64>(instanceCount) * sizeof(ParticleInstance);
+            ribbonView.SizeInBytes = ribbonInstanceCount * sizeof(ParticleInstance);
+            ribbonView.StrideInBytes = sizeof(ParticleInstance);
+            commandList_->IASetVertexBuffers(1, 1, &ribbonView);
+            commandList_->SetPipelineState(ribbonPipeline_.Get());
+            commandList_->DrawInstanced(6, ribbonInstanceCount, 0, 0);
+        }
         if (instanceCount > 0) {
+            D3D12_VERTEX_BUFFER_VIEW particleView = {};
+            particleView.BufferLocation = instanceBase;
+            particleView.SizeInBytes = instanceCount * sizeof(ParticleInstance);
+            particleView.StrideInBytes = sizeof(ParticleInstance);
+            commandList_->IASetVertexBuffers(1, 1, &particleView);
             commandList_->SetPipelineState(particlePipeline_.Get());
-            commandList_->SetGraphicsRootDescriptorTable(1, SrvGpuHandle(target.srvBase));
             commandList_->DrawInstanced(6, instanceCount, 0, 0);
         }
         AddTransition(commandList_.Get(), target.scene.Get(),

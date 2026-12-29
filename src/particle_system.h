@@ -11,7 +11,9 @@
 //   Idle (10–15 c) -> FormingText -> ShowingText (5 c) -> Scattering -> Idle.
 // В фазе FormingText частицы летят к контуру букв, полученному DirectWrite.
 // Каждая новая итерация получает свежие время/дату и новое случайное
-// смещение центра текста.
+// смещение центра текста. Ленты — отдельный фоновый слой: они остаются
+// позади частиц и текста, а после каждого показа текста получают новую
+// случайную форму и один из десяти тёмных цветов.
 // ============================================================================
 
 #include <DirectXMath.h>
@@ -61,6 +63,10 @@ public:
     const ParticleInstance* Instances() const { return instances_.data(); }
     std::uint32_t InstanceCount() const {
         return static_cast<std::uint32_t>(instances_.size());
+    }
+    const ParticleInstance* RibbonInstances() const { return ribbonInstances_.data(); }
+    std::uint32_t RibbonInstanceCount() const {
+        return static_cast<std::uint32_t>(ribbonInstances_.size());
     }
 
     float ElapsedSeconds() const { return time_; }
@@ -117,8 +123,12 @@ private:
     static DirectX::XMFLOAT2 BezierPoint(const Ribbon& ribbon, float s);
     static DirectX::XMFLOAT2 BezierDerivative(const Ribbon& ribbon, float s);
 
-    // Свободный полёт: все motes + все beads лент (стабильные индексы-слоты).
+    // Свободный полёт motes (без лент).
     void BuildFreeFlightInstances(float fade);
+    // Фоновые ленты: всегда рисуются отдельным проходом до частиц.
+    void BuildRibbonInstances(float fade);
+    // Новая случайная форма и цвет лент (не совпадает с предыдущим цветом).
+    void RebuildRibbons();
     void AdvanceFreeFlight(float deltaSeconds);
 
     // Переходы FSM.
@@ -130,6 +140,7 @@ private:
     std::vector<Mote> motes_;
     std::vector<Ribbon> ribbons_;
     std::vector<ParticleInstance> freeInstances_; // слоты свободного полёта
+    std::vector<ParticleInstance> ribbonInstances_; // фоновый слой лент
     std::vector<ParticleInstance> instances_;     // итог для GPU
     std::vector<TextSlot> textSlots_;
 
@@ -139,6 +150,9 @@ private:
     std::wstring externalStatus_;
     std::wstring lastError_;
     bool forceQuickNextCycle_ = false;
+    int ribbonThemeIndex_ = -1;
+    int ribbonThemeBag_[10] = {};
+    int ribbonThemeBagPos_ = 10;
 
     Phase phase_ = Phase::Idle;
     float stateTime_ = 0.0f;
