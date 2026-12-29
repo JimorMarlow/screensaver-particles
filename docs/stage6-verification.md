@@ -9,7 +9,7 @@
   и самодостаточный `ParticleScreensaver.scr` для Debug и Release.
 - HLSL вшит в PE-ресурс RCDATA 101 (`src/screensaver.rc`); папка `shaders`
   рядом с `.scr` не нужна.
-- Release-файл `ParticleScreensaver.scr` (133 416 байт) проверен
+- Release-файл `ParticleScreensaver.scr` (133 928 байт, v1.0) проверен
   `Get-AuthenticodeSignature`: `Valid`, локальный сертификат
   `CN=Particle Screensaver Local Dev` (только для этой машины).
 
