@@ -1,7 +1,7 @@
 # Particle Screensaver
 
 [![Release](https://img.shields.io/github/v/release/JimorMarlow/screensaver-particles?label=release&color=2f81f7)](https://github.com/JimorMarlow/screensaver-particles/releases/latest)
-[![Version](https://img.shields.io/badge/Version-1.2.0-2f81f7)](VERSION)
+[![Version](https://img.shields.io/badge/Version-1.3.0-2f81f7)](VERSION)
 ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
 ![DirectX 12](https://img.shields.io/badge/DirectX-12-22c55e)
 
@@ -37,6 +37,7 @@
 - **Фоновые ленты.** Пять непрерывных широких полос постоянной ширины с
   мягкими краями и плавным затуханием к торцам образуют приглушённый цветной
   фон. Их форма медленно изгибается без «бегущих» вдоль ленты частиц.
+  Новая форма и тема плавно проявляются уже с начала фазы `ENTERING`.
   При сборке текста за 3 секунды ленты уходят вглубь: уменьшаются вдвое к
   центру экрана и ещё вдвое теряют в яркости; общая яркость дополнительно
   снижена вдвое относительно v1.1.
@@ -174,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 
 ## Версия
 
-Текущая версия репозитория — **1.2.0** ([VERSION](VERSION), SemVer
+Текущая версия репозитория — **1.3.0** ([VERSION](VERSION), SemVer
 `MAJOR.MINOR.PATCH`). Версия встроена в ресурсы `.exe`/`.scr`; правила её
 повышения и формат коммитов описаны в [AGENTS.md](AGENTS.md).
 

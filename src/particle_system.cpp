@@ -59,7 +59,7 @@ constexpr float kEnteringDuration = 8.0f; // в 2.67 раза медленнее
 constexpr float kFormingDuration = 3.0f;
 constexpr float kShowingDuration = 5.0f;
 constexpr float kFlyOutDuration = 2.8f;
-constexpr float kIdleFadeInDuration = 1.0f;
+constexpr float kRibbonFadeInDuration = 1.0f; // проявление лент в начале ENTERING
 
 // Ленты — самый приглушённый слой. В IDLE kRibbonBrightness = 0.125, вдвое
 // ниже значения 0.25 из v1.1; при сборке текста они дополнительно темнеют
@@ -198,6 +198,8 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
         motes_.push_back(m);
     }
 
+    // Первый цикл тоже начинается с ENTERING и уже имеет свою тему лент.
+    RebuildRibbons();
     PrepareEnteringStarts();
     BuildEntering(0.0f);
     BuildRibbonMesh(0.0f, 0.0f);
@@ -687,8 +689,6 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
             } else {
                 idleDuration_ = RandRange(rng_, kIdleMinDuration, kIdleMaxDuration);
             }
-            // Новая тема и форма лент появляются, когда облако уже собралось.
-            RebuildRibbons();
             BuildFreeFlightInstances(1.0f);
             instances_ = freeInstances_;
         } else {
@@ -736,6 +736,8 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
             // за границами и начинаем следующий цикл с ENTERING.
             phase_ = Phase::Entering;
             stateTime_ = 0.0f;
+            // Новая тема и форма лент начинают проявляться сразу с ENTERING.
+            RebuildRibbons();
             PrepareEnteringStarts();
             BuildEntering(0.0f);
         } else {
@@ -746,9 +748,10 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
 
     float ribbonFade = 0.0f;
     float ribbonRecede = 0.0f;
-    if (phase_ == Phase::Idle) {
-        const float fadeDuration = std::max(0.001f, std::min(kIdleFadeInDuration, idleDuration_));
-        ribbonFade = SmoothStep(0.0f, fadeDuration, stateTime_);
+    if (phase_ == Phase::Entering) {
+        ribbonFade = SmoothStep(0.0f, kRibbonFadeInDuration, stateTime_);
+    } else if (phase_ == Phase::Idle) {
+        ribbonFade = 1.0f;
     } else if (phase_ == Phase::FormingText) {
         ribbonFade = 1.0f;
         ribbonRecede = SmoothStep(0.0f, 1.0f, stateTime_ / kFormingDuration);
