@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
+#include <dwrite_2.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -54,6 +55,7 @@ private:
     bool Fail(const wchar_t* what, HRESULT hr = S_OK);
 
     Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
+    Microsoft::WRL::ComPtr<IDWriteFontFallback> fontFallback_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> primaryFormat_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> secondaryFormat_;
     Microsoft::WRL::ComPtr<ID2D1Factory> d2d_;

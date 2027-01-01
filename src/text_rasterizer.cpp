@@ -45,6 +45,7 @@ void TextRasterizer::Shutdown() {
     d2d_.Reset();
     secondaryFormat_.Reset();
     primaryFormat_.Reset();
+    fontFallback_.Reset();
     dwrite_.Reset();
     pixels_.clear();
     width_ = 0;
@@ -59,6 +60,13 @@ bool TextRasterizer::Initialize() {
                                      reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf()));
     if (FAILED(hr)) {
         return Fail(L"DWriteCreateFactory", hr);
+    }
+    // DirectWrite's system fallback resolves emoji to Segoe UI Emoji /
+    // Segoe UI Symbol. Keep it explicitly for status layouts (alpha masks
+    // use the monochrome glyph outlines; color emoji bitmaps are not needed).
+    Microsoft::WRL::ComPtr<IDWriteFactory2> factory2;
+    if (SUCCEEDED(dwrite_.As(&factory2))) {
+        (void)factory2->GetSystemFontFallback(&fontFallback_);
     }
 
     hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
@@ -169,6 +177,12 @@ bool TextRasterizer::Render(const std::wstring& primary, const std::wstring& sec
                                            fittedLayout.GetAddressOf());
             if (FAILED(hr)) {
                 return Fail(L"IDWriteFactory::CreateTextLayout(status)", hr);
+            }
+            if (fontFallback_) {
+                Microsoft::WRL::ComPtr<IDWriteTextLayout2> layout2;
+                if (SUCCEEDED(fittedLayout.As(&layout2))) {
+                    (void)layout2->SetFontFallback(fontFallback_.Get());
+                }
             }
             fittedLayout->GetMetrics(&fittedMetrics);
             if (fittedMetrics.height <= kStatusAreaHeight) {

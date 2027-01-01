@@ -1,7 +1,7 @@
 # Particle Screensaver
 
 [![Release](https://img.shields.io/github/v/release/JimorMarlow/screensaver-particles?label=release&color=2f81f7)](https://github.com/JimorMarlow/screensaver-particles/releases/latest)
-[![Version](https://img.shields.io/badge/Version-1.5.0-2f81f7)](VERSION)
+[![Version](https://img.shields.io/badge/Version-1.6.0-2f81f7)](VERSION)
 ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
 ![DirectX 12](https://img.shields.io/badge/DirectX-12-22c55e)
 
@@ -148,10 +148,20 @@ Screensaver** → **Настройки** либо запустите `.scr /c`. 
 ```
 
 Статус показывается крупно, вместо часов и даты, и автоматически подбирает
-размер шрифта. Допускается до 220 символов UTF-16; строка хранится до замены
-или `--clear`. Обмен идёт через именованную разделяемую память
+размер шрифта. Поддерживаются Unicode-статусы с эмодзи: основной формат
+`🐋 DeepSeek: Done ✅` (также `Question ❓`, `Error ❌`, `Warning ⚠️`),
+короткий — `🐋: Done ✅` и т.п. `🐋` и символы рисуются монохромными
+контурами Segoe UI Emoji; color-emoji для маски частиц не используется.
+Допускается до 220 UTF-16 code units; слишком длинная строка обрезается по
+границе графемы (суррогатные пары, VS16, ZWJ и флаги не разрываются).
+Строка хранится до замены или `--clear`. Обмен идёт через именованную
+разделяемую память
 `Local\ParticleScreensaver.Status.v1`, без сети и без прав администратора.
 Формат и бинарный протокол описаны в [docs/status-api.md](docs/status-api.md).
+Контракт Helper для Node.js и события будущего dsh-плагина —
+[docs/tasks/task-dsh-status-plugin.md](docs/tasks/task-dsh-status-plugin.md).
+
+![Unicode-статус: Done ✅, собранный из частиц](docs/screenshots/status-unicode.png)
 
 ## Сборка из исходников
 
@@ -207,14 +217,15 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 частиц — [docs/stage7-verification.md](docs/stage7-verification.md);
 о новых лентах и тайминге — [docs/stage8-verification.md](docs/stage8-verification.md).
 о настройках и отключении лент — [docs/stage9-verification.md](docs/stage9-verification.md).
+о Unicode-статусах — [docs/stage10-verification.md](docs/stage10-verification.md).
 
 ## Версия
 
-Текущая версия репозитория — **1.5.0** ([VERSION](VERSION), SemVer
+Текущая версия репозитория — **1.6.0** ([VERSION](VERSION), SemVer
 `MAJOR.MINOR.PATCH`). Версия встроена в ресурсы `.exe`/`.scr`; правила её
 повышения и формат коммитов описаны в [AGENTS.md](AGENTS.md).
 
-Последний опубликованный релиз — **1.0** (30.12.2026). Изменения этапов 7–9
+Последний опубликованный релиз — **1.0** (30.12.2026). Изменения этапов 7–10
 находятся в `main` и войдут в следующий релиз. Список изменений и файлы для
 загрузки — на странице
 [GitHub Releases](https://github.com/JimorMarlow/screensaver-particles/releases).

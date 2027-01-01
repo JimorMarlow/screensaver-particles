@@ -10,36 +10,129 @@
 
 namespace status_ipc {
 
+namespace {
+
+bool IsHighSurrogate(wchar_t ch) { return ch >= 0xD800 && ch <= 0xDBFF; }
+bool IsLowSurrogate(wchar_t ch) { return ch >= 0xDC00 && ch <= 0xDFFF; }
+
+// Reads one Unicode scalar value from UTF-16. Unpaired surrogates become
+// U+FFFD so the sanitized result never contains a broken surrogate pair.
+std::uint32_t NextCodePoint(const wchar_t* text, std::size_t length, std::size_t& pos) {
+    const wchar_t first = text[pos++];
+    if (IsHighSurrogate(first)) {
+        if (pos < length && IsLowSurrogate(text[pos])) {
+            const wchar_t second = text[pos++];
+            return 0x10000u + ((static_cast<std::uint32_t>(first) - 0xD800u) << 10) +
+                   (static_cast<std::uint32_t>(second) - 0xDC00u);
+        }
+        return 0xFFFDu;
+    }
+    if (IsLowSurrogate(first)) {
+        return 0xFFFDu;
+    }
+    return static_cast<std::uint32_t>(first);
+}
+
+bool IsExtendCodePoint(std::uint32_t cp) {
+    return (cp >= 0x0300u && cp <= 0x036Fu) || // combining diacritical marks
+           (cp >= 0x1AB0u && cp <= 0x1AFFu) ||
+           (cp >= 0x1DC0u && cp <= 0x1DFFu) ||
+           (cp >= 0x20D0u && cp <= 0x20FFu) ||
+           (cp >= 0xFE20u && cp <= 0xFE2Fu) ||
+           (cp >= 0xFE00u && cp <= 0xFE0Fu) || // variation selectors 1–16
+           (cp >= 0xE0100u && cp <= 0xE01EFu) || // variation selectors supplement
+           (cp >= 0x1F3FBu && cp <= 0x1F3FFu) || // emoji skin-tone modifiers
+           cp == 0x20E3u || // combining enclosing keycap
+           (cp >= 0xE0020u && cp <= 0xE007Fu); // emoji tag sequence
+}
+
+bool IsRegionalIndicator(std::uint32_t cp) {
+    return cp >= 0x1F1E6u && cp <= 0x1F1FFu;
+}
+
+// Truncates at a grapheme-cluster boundary. It covers combining marks,
+// variation selectors, skin-tone modifiers, keycaps, tag sequences, ZWJ
+// sequences and regional-indicator flag pairs.
+std::size_t TruncateAtGraphemeBoundary(const std::wstring& text, std::size_t maxUnits) {
+    std::size_t pos = 0;
+    std::size_t lastGood = 0;
+    while (pos < text.size()) {
+        const std::size_t clusterStart = pos;
+        const std::uint32_t base = NextCodePoint(text.c_str(), text.size(), pos);
+        if (IsRegionalIndicator(base)) {
+            if (pos < text.size()) {
+                std::size_t lookahead = pos;
+                if (IsRegionalIndicator(NextCodePoint(text.c_str(), text.size(), lookahead))) {
+                    pos = lookahead;
+                }
+            }
+        } else {
+            while (pos < text.size()) {
+                std::size_t lookahead = pos;
+                const std::uint32_t next = NextCodePoint(text.c_str(), text.size(), lookahead);
+                if (next == 0x200Du) { // ZWJ joins the following base code point
+                    if (lookahead >= text.size()) {
+                        break; // do not keep a dangling ZWJ
+                    }
+                    pos = lookahead;
+                    (void)NextCodePoint(text.c_str(), text.size(), pos);
+                    continue;
+                }
+                if (IsExtendCodePoint(next)) {
+                    pos = lookahead;
+                    continue;
+                }
+                break;
+            }
+        }
+        if (pos > maxUnits) {
+            pos = clusterStart;
+            break;
+        }
+        lastGood = pos;
+    }
+    return lastGood;
+}
+
+} // namespace
+
 std::wstring SanitizeStatusText(const wchar_t* text, std::size_t length) {
     std::wstring result;
     if (!text || length == 0) {
         return result;
     }
 
-    const std::size_t limit = (std::min)(length, static_cast<std::size_t>(kMaxTextLength));
-    result.reserve(limit);
-    for (std::size_t i = 0; i < limit; ++i) {
-        wchar_t ch = text[i];
-        if (ch == L'\0') {
+    result.reserve((std::min)(length, static_cast<std::size_t>(kMaxTextLength * 2)));
+    std::size_t pos = 0;
+    while (pos < length) {
+        std::uint32_t cp = NextCodePoint(text, length, pos);
+        if (cp == 0) {
             break;
         }
-        if (ch < 0x20 || ch == 0x7F || ch == 0x2028 || ch == 0x2029) {
-            ch = L' ';
+        if (cp < 0x20u || cp == 0x7Fu || cp == 0x2028u || cp == 0x2029u) {
+            cp = L' ';
         }
-        if (ch == L' ' && (result.empty() || result.back() == L' ')) {
-            continue; // обрезаем ведущие пробелы и схлопываем повторные
+        if (cp == L' ') {
+            if (result.empty() || result.back() == L' ') {
+                continue; // trim leading spaces and collapse repeated spaces
+            }
         }
-        result.push_back(ch);
+        if (cp <= 0xFFFFu) {
+            result.push_back(static_cast<wchar_t>(cp));
+        } else {
+            const std::uint32_t value = cp - 0x10000u;
+            result.push_back(static_cast<wchar_t>(0xD800u + (value >> 10)));
+            result.push_back(static_cast<wchar_t>(0xDC00u + (value & 0x3FFu)));
+        }
     }
     while (!result.empty() && result.back() == L' ') {
         result.pop_back();
     }
-    // Не оставляем половину суррогатной пары при обрезке по лимиту.
-    if (result.size() == kMaxTextLength && !result.empty()) {
-        const wchar_t last = result.back();
-        if (last >= 0xD800 && last <= 0xDBFF) {
-            result.pop_back();
-        }
+    if (result.size() > kMaxTextLength) {
+        result.resize(TruncateAtGraphemeBoundary(result, kMaxTextLength));
+    }
+    while (!result.empty() && result.back() == L' ') {
+        result.pop_back();
     }
     return result;
 }
