@@ -62,7 +62,7 @@
 ### Готовая сборка
 
 1. Откройте [последний релиз](https://github.com/JimorMarlow/screensaver-particles/releases/latest)
-   и скачайте `ParticleScreensaver-v1.0.zip` (или отдельный `ParticleScreensaver.scr`).
+   и скачайте `ParticleScreensaver-v1.6.0.zip` (или отдельный `ParticleScreensaver.scr`).
 2. Распакуйте архив в постоянную папку, например
    `%LOCALAPPDATA%\ParticleScreensaver`.
 3. Нажмите правой кнопкой по `ParticleScreensaver.scr` → **«Установить»**.
@@ -225,7 +225,6 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 `MAJOR.MINOR.PATCH`). Версия встроена в ресурсы `.exe`/`.scr`; правила её
 повышения и формат коммитов описаны в [AGENTS.md](AGENTS.md).
 
-Последний опубликованный релиз — **1.0** (30.12.2026). Изменения этапов 7–10
-находятся в `main` и войдут в следующий релиз. Список изменений и файлы для
-загрузки — на странице
+Текущий опубликованный релиз — **1.6.0** (02.01.2027); он включает изменения
+этапов 7–10. Список изменений и файлы для загрузки — на странице
 [GitHub Releases](https://github.com/JimorMarlow/screensaver-particles/releases).
