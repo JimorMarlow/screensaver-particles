@@ -97,11 +97,6 @@ float EaseInOutCubic(float t) {
     return 1.0f - (u * u * u) * 0.5f;
 }
 
-float EaseOutCubic(float t) {
-    t = 1.0f - std::clamp(t, 0.0f, 1.0f);
-    return 1.0f - t * t * t;
-}
-
 float Lerp(float a, float b, float t) {
     return a + (b - a) * t;
 }
@@ -190,8 +185,10 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
         const XMFLOAT3 tint = kParticlePalette[colorIndex];
 
         Mote m = {};
-        m.anchor.x = (Rand01(rng_) + Rand01(rng_) - 1.0f) * 0.80f;
-        m.anchor.y = (Rand01(rng_) + Rand01(rng_) - 1.0f) * 0.74f;
+        // Равномерное распределение по всей площади экрана, без стягивания
+        // плотности к центру. Запас по краям оставлен под орбитальный дрейф.
+        m.anchor.x = RandRange(rng_, -0.87f, 0.87f);
+        m.anchor.y = RandRange(rng_, -0.82f, 0.82f);
         m.radius.x = RandRange(rng_, 0.025f, 0.150f);
         m.radius.y = RandRange(rng_, 0.025f, 0.140f);
         m.phaseX = RandRange(rng_, 0.0f, 2.0f * kPi);
@@ -293,17 +290,11 @@ float ParticleSystem::MoteTwinkle(const Mote& mote) const {
 }
 
 void ParticleSystem::PrepareEnteringStarts() {
-    // Каждая частица стартует за той стороной экрана, в направлении которой
-    // находится её домашняя точка. Небольшой угловой разброс не даёт
-    // траекториям стать строго параллельными.
+    // У каждой частицы независимое случайное направление старта. Оно не
+    // связано с её домашней позицией, поэтому нет общего центра или пучка
+    // сходящихся траекторий.
     for (Mote& mote : motes_) {
-        const XMFLOAT2 home = MotePosition(mote);
-        const float homeLength = std::sqrt(home.x * home.x + home.y * home.y);
-        float angle = (homeLength > 0.02f)
-            ? std::atan2(home.y, home.x)
-            : RandRange(rng_, 0.0f, 2.0f * kPi);
-        angle += RandRange(rng_, -0.16f, 0.16f);
-
+        const float angle = RandRange(rng_, 0.0f, 2.0f * kPi);
         const float dx = std::cos(angle);
         const float dy = std::sin(angle);
         const float tx = (std::abs(dx) > 1.0e-4f)
@@ -313,16 +304,22 @@ void ParticleSystem::PrepareEnteringStarts() {
         const float boundary = std::min(tx, ty);
         const float margin = RandRange(rng_, 0.06f, 0.34f);
         mote.entryStart = {dx * (boundary + margin), dy * (boundary + margin)};
+        mote.entryDelay = RandRange(rng_, 0.0f, 0.32f);
+        mote.entryEase = RandRange(rng_, 2.0f, 4.0f);
     }
 }
 
 void ParticleSystem::BuildEntering(float progress) {
-    const float e = EaseOutCubic(progress);
+    const float p = std::clamp(progress, 0.0f, 1.0f);
     instances_.resize(motes_.size());
     for (size_t i = 0; i < motes_.size(); ++i) {
         const Mote& mote = motes_[i];
         const XMFLOAT2 home = MotePosition(mote);
         const float alpha = std::clamp(mote.color.w * MoteTwinkle(mote), 0.0f, 1.0f);
+        const float localP = std::clamp(
+            (p - mote.entryDelay) / std::max(0.001f, 1.0f - mote.entryDelay),
+            0.0f, 1.0f);
+        const float e = 1.0f - std::pow(1.0f - localP, mote.entryEase);
 
         ParticleInstance instance = {};
         instance.center = {
@@ -549,17 +546,32 @@ bool ParticleSystem::BeginTextCycle() {
         slot.exitEndHalfSize = RandRange(rng_, 0.0025f, 0.0180f);
         slot.phase = RandRange(rng_, 0.0f, 2.0f * kPi);
 
-        // Финальный вылет: радиально от центра экрана с небольшим угловым
-        // разбросом. Запаса пути 1.7–2.15 гарантированно хватает, чтобы
-        // покинуть прямоугольник [-1,1]x[-1,1] при любом направлении.
-        const float radialLength = std::sqrt(slot.target.x * slot.target.x +
-                                             slot.target.y * slot.target.y);
-        const float exitAngle = ((radialLength > 1.0e-4f)
-            ? std::atan2(slot.target.y, slot.target.x)
-            : RandRange(rng_, 0.0f, 2.0f * kPi)) +
-            RandRange(rng_, -0.12f, 0.12f);
+        // Финальный вылет: у каждой частицы своё случайное направление.
+        // Длина пути вычисляется до границы экрана по этому направлению плюс
+        // случайный запас, поэтому все частицы гарантированно покидают экран,
+        // но не складываются в общие радиальные линии.
+        const float exitAngle = RandRange(rng_, 0.0f, 2.0f * kPi);
         slot.exitDirection = {std::cos(exitAngle), std::sin(exitAngle)};
-        slot.exitDistance = RandRange(rng_, 1.70f, 2.15f);
+        const float dirX = slot.exitDirection.x;
+        const float dirY = slot.exitDirection.y;
+        constexpr float kExitBoundary = 1.04f;
+        float exitTime = std::numeric_limits<float>::max();
+        if (dirX > 1.0e-4f) {
+            exitTime = std::min(exitTime, (kExitBoundary - slot.target.x) / dirX);
+        } else if (dirX < -1.0e-4f) {
+            exitTime = std::min(exitTime, (-kExitBoundary - slot.target.x) / dirX);
+        }
+        if (dirY > 1.0e-4f) {
+            exitTime = std::min(exitTime, (kExitBoundary - slot.target.y) / dirY);
+        } else if (dirY < -1.0e-4f) {
+            exitTime = std::min(exitTime, (-kExitBoundary - slot.target.y) / dirY);
+        }
+        if (!(exitTime > 0.0f) || !std::isfinite(exitTime)) {
+            exitTime = 0.0f;
+        }
+        slot.exitDistance = exitTime + RandRange(rng_, 0.15f, 0.75f);
+        slot.exitDelay = RandRange(rng_, 0.0f, 0.32f);
+        slot.exitEase = RandRange(rng_, 1.5f, 2.8f);
     }
 
     phase_ = Phase::FormingText;
@@ -627,7 +639,6 @@ void ParticleSystem::BuildShowing(float elapsed) {
 
 void ParticleSystem::BuildFlyOut(float progress) {
     const float p = std::clamp(progress, 0.0f, 1.0f);
-    const float travel = p * p; // плавный разгон и энергичный вылет
     const float elapsed = kShowingDuration + p * kFlyOutDuration;
     instances_.resize(textSlots_.size());
 
@@ -637,6 +648,10 @@ void ParticleSystem::BuildFlyOut(float progress) {
         const float twinkle = 0.88f + 0.12f * std::sin(elapsed * 2.0f + slot.phase);
         const float bobX = std::cos(elapsed * 0.9f + slot.phase * 1.7f) * 0.0006f;
         const float bobY = std::sin(elapsed * 1.1f + slot.phase) * 0.0006f;
+        const float localP = std::clamp(
+            (p - slot.exitDelay) / std::max(0.001f, 1.0f - slot.exitDelay),
+            0.0f, 1.0f);
+        const float travel = std::pow(localP, slot.exitEase);
         const float distance = slot.exitDistance * travel;
 
         ParticleInstance instance = {};

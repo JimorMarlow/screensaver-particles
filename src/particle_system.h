@@ -93,6 +93,8 @@ private:
         float twinkleDepth = 0.0f;
         DirectX::XMFLOAT4 color = {0.1f, 0.4f, 1.0f, 1.0f}; // rgb, a = baseAlpha
         DirectX::XMFLOAT2 entryStart = {}; // старт вне экрана на текущий цикл
+        float entryDelay = 0.0f;           // индивидуальная задержка старта [0,1)
+        float entryEase = 3.0f;            // индивидуальная кривая торможения
     };
 
     // Лента: поток мягких вытянутых частиц вдоль кубической кривой Безье.
@@ -118,8 +120,10 @@ private:
         ParticleInstance start = {};     // снимок свободного полёта на старте FORMING
         DirectX::XMFLOAT2 target = {};    // конечная точка буквы (эквивалент экрана)
         DirectX::XMFLOAT2 control = {};   // контрольная точка квадратичной Безье
-        DirectX::XMFLOAT2 exitDirection = {};   // радиальное направление вылета
+        DirectX::XMFLOAT2 exitDirection = {};   // случайное направление вылета
         float exitDistance = 0.0f;              // запас пути за пределы экрана
+        float exitDelay = 0.0f;                 // индивидуальная задержка вылета [0,1)
+        float exitEase = 2.0f;                  // индивидуальный разгон вылета
         float targetHalfSize = 0.0f;     // радиус светящейся точки в букве
         float targetAlpha = 0.0f;
         float exitEndHalfSize = 0.0f;
