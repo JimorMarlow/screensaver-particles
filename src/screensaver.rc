@@ -1,10 +1,24 @@
+#pragma code_page(65001)
+
 // Embedded shader source makes ParticleScreensaver.scr self-contained:
 // a .scr installed through Explorer's "Install" verb is copied alone to the
 // system screensaver directory, so it must not depend on a shaders folder.
 101 RCDATA "shaders\\particles.hlsl"
 
+#include <windows.h>
 #include <winver.h>
 #include "../build/version_generated.h"
+
+201 DIALOGEX 0, 0, 260, 96
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Particle Screensaver — настройки"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "Показывать фоновые ленты", 1001, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 14, 224, 12
+    DEFPUSHBUTTON "OK", IDOK, 64, 74, 56, 14
+    PUSHBUTTON "Отмена", IDCANCEL, 126, 74, 56, 14
+    PUSHBUTTON "Применить", 1002, 188, 74, 56, 14
+END
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION APP_VERSION_MAJOR,APP_VERSION_MINOR,APP_VERSION_PATCH,0

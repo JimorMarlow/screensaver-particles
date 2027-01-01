@@ -20,7 +20,7 @@
 
 // Режимы запуска скринсейвера (аргументы /s, /c, /p):
 //   /s — запуск полноэкранных окон на всех мониторах (режим по умолчанию)
-//   /c — настройки: простое диалоговое окно-заглушка
+//   /c — настройки: диалог с флажком фоновых лент
 //   /p <HWND> — превью: дочернее окно внутри окна панели настроек Windows
 enum class RunMode {
     Screensaver = 0,
@@ -51,11 +51,12 @@ public:
     // Превью в дочернем окне переданного родителя (режим /p).
     void PreviewScreensaver(HWND parentHwnd, HINSTANCE hInstance, const std::wstring& customText);
 
-    // Настройки: простое модальное диалоговое окно (заглушка Этапа 1).
+    // Настройки: модальный Win32-диалог /c[:<HWND>] с сохранением в HKCU.
     void ShowSettings(HWND hwnd);
 
 private:
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static INT_PTR CALLBACK SettingsDialogProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam);
     bool RegisterWindowClass(HINSTANCE hInstance);
     void RenderLoop();
     void RequestExit();

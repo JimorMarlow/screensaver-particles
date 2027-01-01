@@ -1,7 +1,7 @@
 # Particle Screensaver
 
 [![Release](https://img.shields.io/github/v/release/JimorMarlow/screensaver-particles?label=release&color=2f81f7)](https://github.com/JimorMarlow/screensaver-particles/releases/latest)
-[![Version](https://img.shields.io/badge/Version-1.3.0-2f81f7)](VERSION)
+[![Version](https://img.shields.io/badge/Version-1.4.0-2f81f7)](VERSION)
 ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
 ![DirectX 12](https://img.shields.io/badge/DirectX-12-22c55e)
 
@@ -52,6 +52,8 @@
   реальному движению мыши; видимая реакция — меньше 50 мс.
 - **Статус от программ.** Необязательный канал на разделяемой памяти принимает
   строку состояния и показывает её частицами вместо часов.
+- **Настройки.** Диалог `/c` позволяет отключить фоновые ленты; выбор
+  хранится в HKCU и применяется к запущенной заставке без перезапуска.
 - **Один файл.** Исходники HLSL вшиты в `.scr` как PE-ресурс; перед установкой
   рядом не нужно держать папку `shaders`.
 
@@ -102,7 +104,27 @@ NVIDIA GeForce RTX 4070.
 ```
 
 Служебные режимы, которые использует Windows: `/p <HWND>` — предпросмотр,
-`/c` — настройки (сейчас показывают информационную заглушку).
+`/c` — настройки.
+
+### Настройки
+
+Откройте «Параметры экранной заставки» Windows → выберите **Particle
+Screensaver** → **Настройки** либо запустите `.scr /c`. В диалоге есть
+флажок **«Показывать фоновые ленты»** (по умолчанию включён) и кнопки
+**OK**, **Отмена**, **Применить**.
+
+![Диалог настроек Particle Screensaver](docs/screenshots/settings-dialog.png)
+
+- **OK** сохраняет настройку и закрывает диалог.
+- **Применить** сохраняет её, оставляя диалог открытым.
+- **Отмена** / **Esc** закрывает без сохранения не применённых изменений.
+- Настройка хранится в `HKCU\Software\ParticleScreensaver`
+  (`SettingsVersion = 1`, `RibbonsEnabled = 0/1`), права администратора не
+  нужны. Если значения отсутствуют, ленты включены.
+- Сохранённое значение применяется к уже запущенным `/s` и `/p` в течение
+  ~0,25 с (без перезапуска), а также учитывается при следующем запуске.
+  При отключённых лентах их сетка не строится и не рисуется; частицы и
+  текст работают как обычно.
 
 ### Строка статуса для dsh и других программ
 
@@ -155,6 +177,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 | `src/dx12_renderer.cpp` | DirectX 12: устройство, swap chain, HDR-сцена, два PSO для лент и частиц, bloom и композиция |
 | `shaders/particles.hlsl` | HLSL: инстансные квады, мягкое ядро частиц, bright-pass, blur, composite |
 | `src/particle_system.cpp` | симуляция частиц, ленты Безье, конечный автомат и смена тем |
+| `src/screensaver_settings.cpp` | настройки пользователя в `HKCU\Software\ParticleScreensaver` |
 | `src/text_rasterizer.cpp` | DirectWrite/Direct2D → WIC-маска текста и выборка точек |
 | `src/status_channel.cpp` | разделяемая память и seqlock-протокол статуса |
 | `tools/screensaver_status.cpp` | консольная утилита отправки статуса |
@@ -172,14 +195,15 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 [docs/stage6-verification.md](docs/stage6-verification.md); о новом цикле
 частиц — [docs/stage7-verification.md](docs/stage7-verification.md);
 о новых лентах и тайминге — [docs/stage8-verification.md](docs/stage8-verification.md).
+о настройках и отключении лент — [docs/stage9-verification.md](docs/stage9-verification.md).
 
 ## Версия
 
-Текущая версия репозитория — **1.3.0** ([VERSION](VERSION), SemVer
+Текущая версия репозитория — **1.4.0** ([VERSION](VERSION), SemVer
 `MAJOR.MINOR.PATCH`). Версия встроена в ресурсы `.exe`/`.scr`; правила её
 повышения и формат коммитов описаны в [AGENTS.md](AGENTS.md).
 
-Последний опубликованный релиз — **1.0** (30.12.2026). Изменения этапов 7–8
+Последний опубликованный релиз — **1.0** (30.12.2026). Изменения этапов 7–9
 находятся в `main` и войдут в следующий релиз. Список изменений и файлы для
 загрузки — на странице
 [GitHub Releases](https://github.com/JimorMarlow/screensaver-particles/releases).

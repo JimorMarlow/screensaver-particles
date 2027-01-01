@@ -105,7 +105,8 @@ float Lerp(float a, float b, float t) {
 
 } // namespace
 
-bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRatio) {
+bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRatio,
+                                bool ribbonsEnabled) {
     motes_.clear();
     ribbons_.clear();
     freeInstances_.clear();
@@ -119,6 +120,7 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
     customText_ = customText;
     externalStatus_.clear();
     forceQuickNextCycle_ = false;
+    ribbonsEnabled_ = ribbonsEnabled;
     ribbonThemeIndex_ = -1;
     ribbonThemeBagPos_ = 10;
     lastError_.clear();
@@ -199,7 +201,9 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
     }
 
     // Первый цикл тоже начинается с ENTERING и уже имеет свою тему лент.
-    RebuildRibbons();
+    if (ribbonsEnabled_) {
+        RebuildRibbons();
+    }
     PrepareEnteringStarts();
     BuildEntering(0.0f);
     BuildRibbonMesh(0.0f, 0.0f);
@@ -362,6 +366,9 @@ void ParticleSystem::BuildFreeFlightInstances(float fade) {
 void ParticleSystem::BuildRibbonMesh(float fade, float recede) {
     ribbonVertices_.clear();
     ribbonIndices_.clear();
+    if (!ribbonsEnabled_) {
+        return;
+    }
     fade = std::clamp(fade, 0.0f, 1.0f);
     recede = std::clamp(recede, 0.0f, 1.0f);
     if (fade <= 1.0e-5f || ribbons_.empty()) {
@@ -579,13 +586,31 @@ void ParticleSystem::SetExternalStatus(const std::wstring& status) {
     }
     externalStatus_ = status;
     if (phase_ == Phase::Idle) {
-        // Не ждём конца 10–15-секундного IDLE: начинаем собирать статус
+        // Не ждём конца 11–11.5-секундного IDLE: начинаем собирать статус
         // вскоре после его получения.
         idleDuration_ = (std::min)(idleDuration_, stateTime_ + 0.25f);
     } else {
         // Текущий текст доигрывает; после FLY_OUT и ENTERING начинаем новый
         // текст почти без паузы в IDLE.
         forceQuickNextCycle_ = true;
+    }
+}
+
+void ParticleSystem::SetRibbonsEnabled(bool enabled) {
+    if (ribbonsEnabled_ == enabled) {
+        if (!enabled) {
+            ribbonVertices_.clear();
+            ribbonIndices_.clear();
+        }
+        return;
+    }
+    ribbonsEnabled_ = enabled;
+    if (enabled) {
+        RebuildRibbons();
+    } else {
+        ribbons_.clear();
+        ribbonVertices_.clear();
+        ribbonIndices_.clear();
     }
 }
 
@@ -737,7 +762,9 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
             phase_ = Phase::Entering;
             stateTime_ = 0.0f;
             // Новая тема и форма лент начинают проявляться сразу с ENTERING.
-            RebuildRibbons();
+            if (ribbonsEnabled_) {
+                RebuildRibbons();
+            }
             PrepareEnteringStarts();
             BuildEntering(0.0f);
         } else {

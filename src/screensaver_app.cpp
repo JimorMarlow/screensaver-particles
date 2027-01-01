@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "screensaver_app.h"
+#include "screensaver_settings.h"
 
 #include <shellapi.h>
 #include <limits>
@@ -16,6 +17,23 @@
 namespace {
 
 constexpr wchar_t kWindowClassName[] = L"ParticleScreensaverWindow";
+constexpr int kSettingsDialogId = 201;
+constexpr int kRibbonsCheckId = 1001;
+constexpr int kApplyButtonId = 1002;
+
+bool SaveSettingsFromDialog(HWND dialog) {
+    screensaver_settings::Settings settings;
+    settings.ribbonsEnabled =
+        IsDlgButtonChecked(dialog, kRibbonsCheckId) == BST_CHECKED;
+    if (screensaver_settings::Save(settings)) {
+        return true;
+    }
+    MessageBoxW(dialog,
+                L"Не удалось сохранить настройки в HKCU\\Software\\ParticleScreensaver.",
+                L"Particle Screensaver — настройки",
+                MB_OK | MB_ICONERROR);
+    return false;
+}
 
 std::wstring ToLowerCopy(const std::wstring& text) {
     std::wstring lower = text;
@@ -279,18 +297,55 @@ void ScreensaverApp::RequestExit() {
 }
 
 // ---------------------------------------------------------------------------
-// Настройки — заглушка Этапа 1.
+// Настройки: модальный диалог /c[:<HWND>]. Значения читаются из HKCU при
+// открытии; OK и Применить сохраняют их, Отмена — не сохраняет.
 // ---------------------------------------------------------------------------
 
-void ScreensaverApp::ShowSettings(HWND hwnd) {
-    if (hwnd && !IsWindow(hwnd)) {
-        hwnd = nullptr;
+INT_PTR CALLBACK ScreensaverApp::SettingsDialogProc(HWND dialog, UINT msg,
+                                                    WPARAM wParam, LPARAM) {
+    switch (msg) {
+    case WM_INITDIALOG: {
+        const screensaver_settings::Settings settings = screensaver_settings::Load();
+        CheckDlgButton(dialog, kRibbonsCheckId,
+                       settings.ribbonsEnabled ? BST_CHECKED : BST_UNCHECKED);
+        return TRUE;
     }
-    MessageBoxW(hwnd,
-                L"Настройки скринсейвера (заглушка).\r\n\r\n"
-                L"Параметры текста и анимации появятся на следующих этапах.",
-                L"Particle Screensaver — настройки",
-                MB_OK | MB_ICONINFORMATION);
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case IDOK:
+            if (SaveSettingsFromDialog(dialog)) {
+                EndDialog(dialog, IDOK);
+            }
+            return TRUE;
+        case kApplyButtonId:
+            SaveSettingsFromDialog(dialog);
+            return TRUE;
+        case IDCANCEL:
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        default:
+            break;
+        }
+        break;
+    case WM_CLOSE:
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    default:
+        break;
+    }
+    return FALSE;
+}
+
+void ScreensaverApp::ShowSettings(HWND hwnd) {
+    HWND owner = (hwnd && IsWindow(hwnd)) ? hwnd : nullptr;
+    const INT_PTR result = DialogBoxParamW(
+        GetModuleHandleW(nullptr), MAKEINTRESOURCEW(kSettingsDialogId), owner,
+        &ScreensaverApp::SettingsDialogProc, 0);
+    if (result == -1) {
+        MessageBoxW(owner, L"Не удалось открыть окно настроек.",
+                    L"Particle Screensaver — настройки",
+                    MB_OK | MB_ICONERROR);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -435,7 +490,8 @@ void ScreensaverApp::RunScreensaver(HINSTANCE hInstance, const std::wstring& cus
     SetForegroundWindow(windows_.front());
     SetFocus(windows_.front());
 
-    if (!particles_.Initialize(customText_, PrimaryAspectRatio())) {
+    const screensaver_settings::Settings settings = screensaver_settings::Load();
+    if (!particles_.Initialize(customText_, PrimaryAspectRatio(), settings.ribbonsEnabled)) {
         ShowError(L"Не удалось инициализировать текстовую анимацию:\n" + particles_.LastError());
         Cleanup();
         return;
@@ -509,7 +565,8 @@ void ScreensaverApp::PreviewScreensaver(HWND parentHwnd, HINSTANCE hInstance,
         return;
     }
 
-    if (!particles_.Initialize(customText_, PrimaryAspectRatio())) {
+    const screensaver_settings::Settings settings = screensaver_settings::Load();
+    if (!particles_.Initialize(customText_, PrimaryAspectRatio(), settings.ribbonsEnabled)) {
         ShowError(L"Не удалось инициализировать текстовую анимацию:\n" + particles_.LastError());
         Cleanup();
         return;
@@ -533,6 +590,7 @@ void ScreensaverApp::RenderLoop() {
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&previousCounter);
     float elapsedSeconds = 0.0f;
+    ULONGLONG nextSettingsPoll = 0;
 
     while (!exitRequested_) {
         MSG msg = {};
@@ -602,6 +660,17 @@ void ScreensaverApp::RenderLoop() {
                     break;
                 }
             }
+        }
+
+        // Live settings: the /c dialog writes HKCU and a running /s or /p
+        // picks the new value up within a quarter of a second.
+        const ULONGLONG nowTick = GetTickCount64();
+        if (nowTick >= nextSettingsPoll) {
+            const screensaver_settings::Settings settings = screensaver_settings::Load();
+            if (settings.ribbonsEnabled != particles_.RibbonsEnabled()) {
+                particles_.SetRibbonsEnabled(settings.ribbonsEnabled);
+            }
+            nextSettingsPoll = nowTick + 250;
         }
 
         // Этап 5: новый статус от dsh через разделяемую память.

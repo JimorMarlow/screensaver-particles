@@ -52,5 +52,5 @@ tokens; trim or merge rules here rather than translating them back to Russian.
 - Plan and agreed decisions: `docs/tasks/task-screensaver-particles-win11.md`.
 - Verification: `docs/stage6-verification.md` (v1.0),
   `docs/stage7-verification.md` (Stage 7), `docs/stage8-verification.md`
-  (Stage 8).
+  (Stage 8), `docs/stage9-verification.md` (Stage 9).
 - Status protocol: `docs/status-api.md`.

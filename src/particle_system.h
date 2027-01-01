@@ -74,8 +74,10 @@ public:
     };
 
     // customText — необязательный текст из командной строки; если пуст,
-    // показываются системные время и дата.
-    bool Initialize(const std::wstring& customText, float aspectRatio);
+    // показываются системные время и дата. ribbonsEnabled=false отключает
+    // построение фонового ribbon-слоя (частицы и текст работают как обычно).
+    bool Initialize(const std::wstring& customText, float aspectRatio,
+                    bool ribbonsEnabled = true);
 
     // Продвинуть FSM/симуляцию на deltaSeconds и пересобрать экземпляры GPU.
     bool Update(float deltaSeconds, float aspectRatio);
@@ -84,6 +86,10 @@ public:
     // Новое значение подхватывается на ближайшей сборке текста; в IDLE
     // ближайшая сборка ускоряется, чтобы статус появился без долгого ожидания.
     void SetExternalStatus(const std::wstring& status);
+
+    // Живое переключение фоновых лент без перезапуска цикла.
+    void SetRibbonsEnabled(bool enabled);
+    bool RibbonsEnabled() const { return ribbonsEnabled_; }
 
     const ParticleInstance* Instances() const { return instances_.data(); }
     std::uint32_t InstanceCount() const {
@@ -189,6 +195,7 @@ private:
     std::wstring externalStatus_;
     std::wstring lastError_;
     bool forceQuickNextCycle_ = false;
+    bool ribbonsEnabled_ = true;
     int ribbonThemeIndex_ = -1;
     int ribbonThemeBag_[10] = {};
     int ribbonThemeBagPos_ = 10;
