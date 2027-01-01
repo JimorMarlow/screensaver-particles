@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
+#include <limits>
 #include <random>
 
 using DirectX::XMFLOAT2;
@@ -18,12 +19,9 @@ using DirectX::XMFLOAT4;
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
-constexpr int kMoteCount = 420;
-// На тексте всегда 1600 частиц: 420 motes + 1180 дополнительных.
-// Раньше 352 из них были бусинами лент; теперь ленты — отдельный фоновый
-// слой, а текст остаётся такой же плотности.
-constexpr UINT kTextParticleCount = 1600;
-constexpr UINT kExtraTextParticles = kTextParticleCount - kMoteCount;
+// Все частицы живут в одном облаке и проходят полный цикл: в облаке,
+// в тексте и при вылете за экран.
+constexpr UINT kParticleCount = 1600;
 
 const XMFLOAT3 kParticlePalette[] = {
     {0.055f, 0.260f, 1.00f}, // azure
@@ -55,9 +53,10 @@ static_assert(kRibbonPaletteSize == 10, "Ribbon palette must contain ten colors"
 // Тайминги FSM из плана (секунды).
 constexpr float kIdleMinDuration = 10.0f;
 constexpr float kIdleMaxDuration = 15.0f;
+constexpr float kEnteringDuration = 3.0f;
 constexpr float kFormingDuration = 3.0f;
 constexpr float kShowingDuration = 5.0f;
-constexpr float kScatteringDuration = 2.4f;
+constexpr float kFlyOutDuration = 2.8f;
 constexpr float kIdleFadeInDuration = 1.0f;
 
 // Ленты — самый приглушённый слой. В IDLE они уже вчетверо тусклее
@@ -98,6 +97,11 @@ float EaseInOutCubic(float t) {
     return 1.0f - (u * u * u) * 0.5f;
 }
 
+float EaseOutCubic(float t) {
+    t = 1.0f - std::clamp(t, 0.0f, 1.0f);
+    return 1.0f - t * t * t;
+}
+
 float Lerp(float a, float b, float t) {
     return a + (b - a) * t;
 }
@@ -122,7 +126,7 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
     textSlots_.clear();
     time_ = 0.0f;
     stateTime_ = 0.0f;
-    phase_ = Phase::Idle;
+    phase_ = Phase::Entering;
     customText_ = customText;
     externalStatus_.clear();
     forceQuickNextCycle_ = false;
@@ -140,11 +144,10 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
     rng_.seed((static_cast<std::uint32_t>(rd()) << 1) ^
               static_cast<std::uint32_t>(rd()) ^ 0x9E3779B9u);
     idleDuration_ = RandRange(rng_, kIdleMinDuration, kIdleMaxDuration);
-    RebuildRibbons();
 
     // --- Частицы: пыль, боке и яркие искры (палитра не меняется) -----------
-    motes_.reserve(kMoteCount);
-    for (int i = 0; i < kMoteCount; ++i) {
+    motes_.reserve(kParticleCount);
+    for (UINT i = 0; i < kParticleCount; ++i) {
         const float kind = Rand01(rng_);
 
         float halfSize = 0.0f;
@@ -204,8 +207,8 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
         motes_.push_back(m);
     }
 
-    BuildFreeFlightInstances(0.0f);
-    instances_ = freeInstances_;
+    PrepareEnteringStarts();
+    BuildEntering(0.0f);
     BuildRibbonInstances(0.0f, 0.0f);
     return true;
 }
@@ -275,6 +278,65 @@ void ParticleSystem::RebuildRibbons() {
     }
 }
 
+XMFLOAT2 ParticleSystem::MotePosition(const Mote& mote) const {
+    return {
+        mote.anchor.x + mote.radius.x *
+            (std::sin(mote.phaseX) + 0.25f * std::sin(2.0f * mote.phaseY + 0.7f)),
+        mote.anchor.y + mote.radius.y *
+            (std::sin(mote.phaseY) + 0.22f * std::cos(1.6f * mote.phaseX)),
+    };
+}
+
+float ParticleSystem::MoteTwinkle(const Mote& mote) const {
+    return 1.0f - mote.twinkleDepth *
+        (0.5f + 0.5f * std::sin(mote.twinklePhase));
+}
+
+void ParticleSystem::PrepareEnteringStarts() {
+    // Каждая частица стартует за той стороной экрана, в направлении которой
+    // находится её домашняя точка. Небольшой угловой разброс не даёт
+    // траекториям стать строго параллельными.
+    for (Mote& mote : motes_) {
+        const XMFLOAT2 home = MotePosition(mote);
+        const float homeLength = std::sqrt(home.x * home.x + home.y * home.y);
+        float angle = (homeLength > 0.02f)
+            ? std::atan2(home.y, home.x)
+            : RandRange(rng_, 0.0f, 2.0f * kPi);
+        angle += RandRange(rng_, -0.16f, 0.16f);
+
+        const float dx = std::cos(angle);
+        const float dy = std::sin(angle);
+        const float tx = (std::abs(dx) > 1.0e-4f)
+            ? 1.0f / std::abs(dx) : std::numeric_limits<float>::max();
+        const float ty = (std::abs(dy) > 1.0e-4f)
+            ? 1.0f / std::abs(dy) : std::numeric_limits<float>::max();
+        const float boundary = std::min(tx, ty);
+        const float margin = RandRange(rng_, 0.06f, 0.34f);
+        mote.entryStart = {dx * (boundary + margin), dy * (boundary + margin)};
+    }
+}
+
+void ParticleSystem::BuildEntering(float progress) {
+    const float e = EaseOutCubic(progress);
+    instances_.resize(motes_.size());
+    for (size_t i = 0; i < motes_.size(); ++i) {
+        const Mote& mote = motes_[i];
+        const XMFLOAT2 home = MotePosition(mote);
+        const float alpha = std::clamp(mote.color.w * MoteTwinkle(mote), 0.0f, 1.0f);
+
+        ParticleInstance instance = {};
+        instance.center = {
+            Lerp(mote.entryStart.x, home.x, e),
+            Lerp(mote.entryStart.y, home.y, e),
+        };
+        instance.halfWidth = mote.halfSize;
+        instance.halfLength = mote.halfSize;
+        instance.color = {mote.color.x, mote.color.y, mote.color.z, alpha};
+        instance.direction = {1.0f, 0.0f};
+        instances_[i] = instance;
+    }
+}
+
 XMFLOAT2 ParticleSystem::BezierPoint(const Ribbon& ribbon, float s) {
     const float u = 1.0f - s;
     const float b0 = u * u * u;
@@ -312,20 +374,14 @@ void ParticleSystem::BuildFreeFlightInstances(float fade) {
     freeInstances_.reserve(motes_.size());
     fade = std::clamp(fade, 0.0f, 1.0f);
 
-    // --- Обычные частицы ----------------------------------------------------
+    // --- Облако частиц ------------------------------------------------------
     for (const Mote& m : motes_) {
-        const float x = m.anchor.x +
-                        m.radius.x * (std::sin(m.phaseX) +
-                                      0.25f * std::sin(2.0f * m.phaseY + 0.7f));
-        const float y = m.anchor.y +
-                        m.radius.y * (std::sin(m.phaseY) +
-                                      0.22f * std::cos(1.6f * m.phaseX));
-        const float twinkle =
-            1.0f - m.twinkleDepth * (0.5f + 0.5f * std::sin(m.twinklePhase));
-        const float alpha = std::clamp(m.color.w * twinkle * fade, 0.0f, 1.0f);
+        const XMFLOAT2 position = MotePosition(m);
+        const float alpha =
+            std::clamp(m.color.w * MoteTwinkle(m) * fade, 0.0f, 1.0f);
 
         ParticleInstance instance = {};
-        instance.center = {x, y};
+        instance.center = position;
         instance.halfWidth = m.halfSize;
         instance.halfLength = m.halfSize;
         instance.color = {m.color.x, m.color.y, m.color.z, alpha};
@@ -433,8 +489,11 @@ bool ParticleSystem::BeginTextCycle() {
     }
 
     BuildFreeFlightInstances(1.0f);
-    const UINT baseCount = static_cast<UINT>(freeInstances_.size());
-    const UINT count = baseCount + kExtraTextParticles;
+    const UINT count = static_cast<UINT>(freeInstances_.size());
+    if (count != kParticleCount) {
+        lastError_ = L"ParticleSystem: облако частиц имеет неожиданный размер.";
+        return false;
+    }
     std::vector<XMFLOAT2> points;
     textRasterizer_.SamplePoints(count, rng_, points);
     if (points.size() != count || count == 0) {
@@ -451,34 +510,7 @@ bool ParticleSystem::BeginTextCycle() {
     textSlots_.resize(count);
     for (UINT i = 0; i < count; ++i) {
         TextSlot& slot = textSlots_[i];
-        if (i < baseCount) {
-            slot.start = freeInstances_[i];
-        } else {
-            // Дополнительные частицы для читаемости текста: в IDLE их нет,
-            // они проявляются из разлетающихся точек и садятся на контур букв.
-            slot.start = {};
-            const float incomingAngle = RandRange(rng_, 0.0f, 2.0f * kPi);
-            const float originX = centerX + std::cos(incomingAngle) * RandRange(rng_, 0.25f, 0.95f);
-            const float originY = centerY + std::sin(incomingAngle) * RandRange(rng_, 0.20f, 0.80f);
-            slot.start.center = {originX, originY};
-            slot.start.halfWidth = RandRange(rng_, 0.0015f, 0.0040f);
-            slot.start.halfLength = slot.start.halfWidth;
-            slot.start.direction = {1.0f, 0.0f};
-
-            int weight = static_cast<int>(Rand01(rng_) * 99.0f);
-            int colorIndex = 0;
-            for (int c = 0; c < 7; ++c) {
-                if (weight < kPaletteWeights[c]) {
-                    colorIndex = c;
-                    break;
-                }
-                weight -= kPaletteWeights[c];
-                colorIndex = c;
-            }
-            const float tintScale = RandRange(rng_, 0.75f, 1.60f);
-            const XMFLOAT3 tint = kParticlePalette[colorIndex];
-            slot.start.color = {tint.x * tintScale, tint.y * tintScale, tint.z * tintScale, 0.0f};
-        }
+        slot.start = freeInstances_[i];
 
         const float u = points[i].x;
         const float v = points[i].y;
@@ -500,8 +532,8 @@ bool ParticleSystem::BeginTextCycle() {
         slot.control = {0.5f * (slot.start.center.x + slot.target.x) + normalX * bend,
                         0.5f * (slot.start.center.y + slot.target.y) + normalY * bend};
 
-        // Цвет (rgb) не меняется — берём оттенок исходной частицы/ленты.
-        // Яркость для текста поднимаем у тонких частиц лент, чтобы буквы читались.
+        // Цвет (rgb) не меняется — берём оттенок исходной частицы.
+        // Яркость для текста поднимаем у ярких частиц, чтобы буквы читались.
         const bool bright = slot.start.color.w > 0.16f;
         slot.targetAlpha = bright
             ? std::clamp(slot.start.color.w * 1.15f, 0.55f, 1.0f)
@@ -514,33 +546,20 @@ bool ParticleSystem::BeginTextCycle() {
         if (secondaryLine) {
             slot.targetAlpha = std::min(1.0f, slot.targetAlpha * 1.08f + 0.03f);
         }
-        slot.scatterEndHalfSize = RandRange(rng_, 0.0025f, 0.0180f);
+        slot.exitEndHalfSize = RandRange(rng_, 0.0025f, 0.0180f);
         slot.phase = RandRange(rng_, 0.0f, 2.0f * kPi);
 
-        // Направление разлёта: наружу от центра текста + случайный разброс.
-        float radialX = slot.target.x - centerX;
-        float radialY = slot.target.y - centerY;
-        const float radialLength = std::sqrt(radialX * radialX + radialY * radialY);
-        if (radialLength > 1.0e-4f) {
-            radialX /= radialLength;
-            radialY /= radialLength;
-        } else {
-            radialX = 0.0f;
-            radialY = 0.0f;
-        }
-        const float angle = RandRange(rng_, 0.0f, 2.0f * kPi);
-        float dirX = radialX * 0.8f + std::cos(angle) * 0.6f;
-        float dirY = radialY * 0.8f + std::sin(angle) * 0.6f;
-        const float dirLength = std::sqrt(dirX * dirX + dirY * dirY);
-        if (dirLength > 1.0e-5f) {
-            dirX /= dirLength;
-            dirY /= dirLength;
-        } else {
-            dirX = 1.0f;
-            dirY = 0.0f;
-        }
-        const float speed = RandRange(rng_, 0.30f, 0.85f);
-        slot.scatterVelocity = {dirX * speed, dirY * speed};
+        // Финальный вылет: радиально от центра экрана с небольшим угловым
+        // разбросом. Запаса пути 1.7–2.15 гарантированно хватает, чтобы
+        // покинуть прямоугольник [-1,1]x[-1,1] при любом направлении.
+        const float radialLength = std::sqrt(slot.target.x * slot.target.x +
+                                             slot.target.y * slot.target.y);
+        const float exitAngle = ((radialLength > 1.0e-4f)
+            ? std::atan2(slot.target.y, slot.target.x)
+            : RandRange(rng_, 0.0f, 2.0f * kPi)) +
+            RandRange(rng_, -0.12f, 0.12f);
+        slot.exitDirection = {std::cos(exitAngle), std::sin(exitAngle)};
+        slot.exitDistance = RandRange(rng_, 1.70f, 2.15f);
     }
 
     phase_ = Phase::FormingText;
@@ -559,7 +578,8 @@ void ParticleSystem::SetExternalStatus(const std::wstring& status) {
         // вскоре после его получения.
         idleDuration_ = (std::min)(idleDuration_, stateTime_ + 0.25f);
     } else {
-        // Текущий текст доигрывает; после SCATTERING сразу начинаем новый цикл.
+        // Текущий текст доигрывает; после FLY_OUT и ENTERING начинаем новый
+        // текст почти без паузы в IDLE.
         forceQuickNextCycle_ = true;
     }
 }
@@ -605,25 +625,31 @@ void ParticleSystem::BuildShowing(float elapsed) {
     }
 }
 
-void ParticleSystem::BuildScattering(float progress) {
+void ParticleSystem::BuildFlyOut(float progress) {
     const float p = std::clamp(progress, 0.0f, 1.0f);
-    const float travel = p * (2.0f - p); // быстрый старт, плавное торможение
-    const float fade = (1.0f - p) * (1.0f - p);
+    const float travel = p * p; // плавный разгон и энергичный вылет
+    const float elapsed = kShowingDuration + p * kFlyOutDuration;
     instances_.resize(textSlots_.size());
 
     for (size_t i = 0; i < textSlots_.size(); ++i) {
         const TextSlot& slot = textSlots_[i];
-        const float distance = travel * kScatteringDuration;
+        // В p=0 позиция и мерцание совпадают с последним кадром SHOWING_TEXT.
+        const float twinkle = 0.88f + 0.12f * std::sin(elapsed * 2.0f + slot.phase);
+        const float bobX = std::cos(elapsed * 0.9f + slot.phase * 1.7f) * 0.0006f;
+        const float bobY = std::sin(elapsed * 1.1f + slot.phase) * 0.0006f;
+        const float distance = slot.exitDistance * travel;
 
         ParticleInstance instance = {};
-        instance.center = {slot.target.x + slot.scatterVelocity.x * distance,
-                           slot.target.y + slot.scatterVelocity.y * distance};
-        const float halfSize = Lerp(slot.targetHalfSize, slot.scatterEndHalfSize,
+        instance.center = {
+            slot.target.x + bobX + slot.exitDirection.x * distance,
+            slot.target.y + bobY + slot.exitDirection.y * distance,
+        };
+        const float halfSize = Lerp(slot.targetHalfSize, slot.exitEndHalfSize,
                                     SmoothStep(0.0f, 1.0f, p));
         instance.halfWidth = halfSize;
         instance.halfLength = halfSize;
         instance.color = {slot.start.color.x, slot.start.color.y, slot.start.color.z,
-                          std::clamp(slot.targetAlpha * fade, 0.0f, 1.0f)};
+                          std::clamp(slot.targetAlpha * twinkle, 0.0f, 1.0f)};
         instance.direction = {1.0f, 0.0f};
         instances_[i] = instance;
     }
@@ -644,9 +670,29 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
     }
 
     switch (phase_) {
+    case Phase::Entering:
+        stateTime_ += deltaSeconds;
+        if (stateTime_ >= kEnteringDuration) {
+            phase_ = Phase::Idle;
+            stateTime_ = 0.0f;
+            if (forceQuickNextCycle_) {
+                idleDuration_ = 0.25f;
+                forceQuickNextCycle_ = false;
+            } else {
+                idleDuration_ = RandRange(rng_, kIdleMinDuration, kIdleMaxDuration);
+            }
+            // Новая тема и форма лент появляются, когда облако уже собралось.
+            RebuildRibbons();
+            BuildFreeFlightInstances(1.0f);
+            instances_ = freeInstances_;
+        } else {
+            BuildEntering(stateTime_ / kEnteringDuration);
+        }
+        break;
+
     case Phase::Idle:
         stateTime_ += deltaSeconds;
-        BuildFreeFlightInstances(SmoothStep(0.0f, kIdleFadeInDuration, stateTime_));
+        BuildFreeFlightInstances(1.0f);
         instances_ = freeInstances_;
         if (stateTime_ >= idleDuration_) {
             if (!BeginTextCycle()) {
@@ -669,48 +715,42 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
     case Phase::ShowingText:
         stateTime_ += deltaSeconds;
         if (stateTime_ >= kShowingDuration) {
-            phase_ = Phase::Scattering;
+            phase_ = Phase::FlyOut;
             stateTime_ = 0.0f;
-            BuildScattering(0.0f);
+            BuildFlyOut(0.0f);
         } else {
             BuildShowing(stateTime_);
         }
         break;
 
-    case Phase::Scattering:
+    case Phase::FlyOut:
         stateTime_ += deltaSeconds;
-        if (stateTime_ >= kScatteringDuration) {
-            phase_ = Phase::Idle;
+        if (stateTime_ >= kFlyOutDuration) {
+            // Все частицы уже за экраном. Назначаем им новые стартовые места
+            // за границами и начинаем следующий цикл с ENTERING.
+            phase_ = Phase::Entering;
             stateTime_ = 0.0f;
-            if (forceQuickNextCycle_) {
-                idleDuration_ = 0.25f;
-                forceQuickNextCycle_ = false;
-            } else {
-                idleDuration_ = RandRange(rng_, kIdleMinDuration, kIdleMaxDuration);
-            }
-            // Показ текста завершён: в следующем IDLE ленты получают новый
-            // случайный цвет и новую, более изогнутую форму. Они проявятся
-            // из нулевой прозрачности, поэтому смены темы не видно рывком.
-            RebuildRibbons();
-            BuildFreeFlightInstances(0.0f);
-            instances_ = freeInstances_;
+            PrepareEnteringStarts();
+            BuildEntering(0.0f);
         } else {
-            BuildScattering(stateTime_ / kScatteringDuration);
+            BuildFlyOut(stateTime_ / kFlyOutDuration);
         }
         break;
     }
 
-    float ribbonFade = 1.0f;
+    float ribbonFade = 0.0f;
+    float ribbonRecede = 0.0f;
     if (phase_ == Phase::Idle) {
         const float fadeDuration = std::max(0.001f, std::min(kIdleFadeInDuration, idleDuration_));
         ribbonFade = SmoothStep(0.0f, fadeDuration, stateTime_);
-    } else if (phase_ == Phase::Scattering) {
-        ribbonFade = 1.0f - SmoothStep(0.0f, 1.0f, stateTime_ / kScatteringDuration);
-    }
-    float ribbonRecede = 0.0f;
-    if (phase_ == Phase::FormingText) {
+    } else if (phase_ == Phase::FormingText) {
+        ribbonFade = 1.0f;
         ribbonRecede = SmoothStep(0.0f, 1.0f, stateTime_ / kFormingDuration);
-    } else if (phase_ == Phase::ShowingText || phase_ == Phase::Scattering) {
+    } else if (phase_ == Phase::ShowingText) {
+        ribbonFade = 1.0f;
+        ribbonRecede = 1.0f;
+    } else if (phase_ == Phase::FlyOut) {
+        ribbonFade = 1.0f - SmoothStep(0.0f, 1.0f, stateTime_ / kFlyOutDuration);
         ribbonRecede = 1.0f;
     }
     BuildRibbonInstances(ribbonFade, ribbonRecede);

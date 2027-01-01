@@ -7,9 +7,12 @@
 // по синусоидальным орбитам (обычные частицы) и кубическим кривым Безье
 // (ленты). DX12Renderer загружает готовый массив ParticleInstance в GPU.
 //
-// Этап 4: конечный автомат
-//   Idle (10–15 c) -> FormingText -> ShowingText (5 c) -> Scattering -> Idle.
-// В фазе FormingText частицы летят к контуру букв, полученному DirectWrite.
+// Конечный автомат:
+//   Entering -> Idle (10–15 c) -> FormingText -> ShowingText (5 c) -> FlyOut
+//   -> сброс -> Entering.
+// Все 1600 частиц участвуют во всех фазах. В Entering они летят из-за экрана
+// к своим местам в облаке, в FlyOut — уходят от центра за пределы экрана.
+// В FormingText частицы летят к контуру букв, полученному DirectWrite.
 // Каждая новая итерация получает свежие время/дату и новое случайное
 // смещение центра текста. Ленты — отдельный фоновый слой: они остаются
 // позади частиц и текста, а после каждого показа текста получают новую
@@ -42,10 +45,11 @@ static_assert(sizeof(ParticleInstance) == 48,
 class ParticleSystem {
 public:
     enum class Phase {
-        Idle,          // свободный полёт
+        Entering,      // вылет из-за экрана и торможение в начальное облако
+        Idle,          // свободный полёт в облаке
         FormingText,   // притяжение к точкам букв
         ShowingText,   // удержание текста
-        Scattering     // разлёт частиц
+        FlyOut         // радиальный разлёт из центра за пределы экрана
     };
 
     // customText — необязательный текст из командной строки; если пуст,
@@ -88,6 +92,7 @@ private:
         float twinkleSpeed = 0.0f;
         float twinkleDepth = 0.0f;
         DirectX::XMFLOAT4 color = {0.1f, 0.4f, 1.0f, 1.0f}; // rgb, a = baseAlpha
+        DirectX::XMFLOAT2 entryStart = {}; // старт вне экрана на текущий цикл
     };
 
     // Лента: поток мягких вытянутых частиц вдоль кубической кривой Безье.
@@ -113,18 +118,24 @@ private:
         ParticleInstance start = {};     // снимок свободного полёта на старте FORMING
         DirectX::XMFLOAT2 target = {};    // конечная точка буквы (эквивалент экрана)
         DirectX::XMFLOAT2 control = {};   // контрольная точка квадратичной Безье
-        DirectX::XMFLOAT2 scatterVelocity = {}; // нормализованных единиц в секунду
+        DirectX::XMFLOAT2 exitDirection = {};   // радиальное направление вылета
+        float exitDistance = 0.0f;              // запас пути за пределы экрана
         float targetHalfSize = 0.0f;     // радиус светящейся точки в букве
         float targetAlpha = 0.0f;
-        float scatterEndHalfSize = 0.0f;
+        float exitEndHalfSize = 0.0f;
         float phase = 0.0f;               // индивидуальная фаза мерцания
     };
 
     static DirectX::XMFLOAT2 BezierPoint(const Ribbon& ribbon, float s);
     static DirectX::XMFLOAT2 BezierDerivative(const Ribbon& ribbon, float s);
+    DirectX::XMFLOAT2 MotePosition(const Mote& mote) const;
+    float MoteTwinkle(const Mote& mote) const;
 
-    // Свободный полёт motes (без лент).
+    // Свободный полёт motes в облаке (без лент).
     void BuildFreeFlightInstances(float fade);
+    void BuildEntering(float progress);
+    void BuildFlyOut(float progress);
+    void PrepareEnteringStarts();
     // Фоновые ленты: всегда рисуются отдельным проходом до частиц.
     // recede = 0..1: плавный уход лент вглубь (яркость и размер ещё вдвое),
     // пока частицы собираются в текст и текст показан.
@@ -137,7 +148,6 @@ private:
     bool BeginTextCycle(); // рендер времени/даты DirectWrite и выбор новых целей
     void BuildForming(float progress);
     void BuildShowing(float elapsed);
-    void BuildScattering(float progress);
 
     std::vector<Mote> motes_;
     std::vector<Ribbon> ribbons_;
@@ -156,7 +166,7 @@ private:
     int ribbonThemeBag_[10] = {};
     int ribbonThemeBagPos_ = 10;
 
-    Phase phase_ = Phase::Idle;
+    Phase phase_ = Phase::Entering;
     float stateTime_ = 0.0f;
     float idleDuration_ = 12.0f;
     float time_ = 0.0f;
