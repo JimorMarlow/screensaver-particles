@@ -53,6 +53,7 @@ tokens; trim or merge rules here rather than translating them back to Russian.
 - Verification: `docs/stage6-verification.md` (v1.0),
   `docs/stage7-verification.md` (Stage 7), `docs/stage8-verification.md`
   (Stage 8), `docs/stage9-verification.md` (Stage 9),
-  `docs/stage10-verification.md` (Stage 10).
+  `docs/stage10-verification.md` (Stage 10), `docs/stage11-verification.md`
+  (Stage 11 preparation; SignPath approval pending).
 - Status protocol: `docs/status-api.md`.
 - Future dsh status plugin contract: `docs/tasks/task-dsh-status-plugin.md`.

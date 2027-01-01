@@ -5,6 +5,16 @@ portal `145110231`, form `bf62807d-bb72-4e45-9bde-1f3a53ba2472`). The form
 asks for the public project/contact information below and includes a
 reCAPTCHA; do not bypass the CAPTCHA. Keep the form and this file in sync.
 
+**Status: submitted on 02.01.2027** by the owner through the embedded
+SignPath Apply form (reCAPTCHA completed manually). The form showed:
+
+> Form submitted
+>
+> Thank you, we'll be in touch soon.
+
+Awaiting the SignPath Foundation decision; no approval or SignPath signature
+exists yet.
+
 ## Form answers
 
 | Form field | Answer |
@@ -43,13 +53,15 @@ single-maintainer project by JimorMarlow, built from source by GitHub Actions.
 Particle Screensaver is a new, actively maintained public repository. The
 source, build scripts and documentation have been public since its first
 stable release, v1.0 (30.12.2026); the current public release is v1.6.0
-(02.01.2027). It has no press coverage or large user community yet. The
-project is maintained by [JimorMarlow](https://github.com/JimorMarlow), has
-two public releases with downloadable archives and SHA-256 checksums, and
-shows an active commit history with tests and verification reports
+(02.01.2027). The repository was created on 12.12.2026 and currently has no
+stars, forks or press coverage; as of 02.01.2027 GitHub reports 4 asset
+downloads for v1.6.0 and 8 for v1.0. It is still a small, new project. It is
+maintained by [JimorMarlow](https://github.com/JimorMarlow), has public
+releases with downloadable archives and SHA-256 checksums, and an active
+commit history with tests and verification reports
 (`docs/stage6-verification.md` through `docs/stage10-verification.md`).
-The project is applying to establish a verifiable public signing history;
-we do not claim existing SignPath signatures.
+The project is applying to establish a verifiable public signing history; we
+do not claim existing SignPath signatures.
 
 ### Owner-confirmed values
 
@@ -81,6 +93,9 @@ we do not claim existing SignPath signatures.
 
 ## Submission log
 
-- 02.01.2027: application package and policies prepared; waiting for the
-  owner-specific contact fields and reCAPTCHA submission in the SignPath form.
-  No approval or SignPath signature exists yet.
+- 02.01.2027: application package and policies prepared; owner-specific
+  contact fields confirmed (Jimor Marlow, `jimor@inbox.ru`, AI / LLM tools).
+- 02.01.2027: the owner submitted the embedded SignPath Apply form and
+  completed reCAPTCHA. Confirmation shown: "Form submitted — Thank you,
+  we'll be in touch soon." Awaiting a decision. No approval or SignPath
+  signature exists yet.
