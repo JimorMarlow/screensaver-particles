@@ -18,6 +18,7 @@ BEGIN
             VALUE "FileDescription", "Particle Screensaver Status Helper"
             VALUE "FileVersion", APP_VERSION_FILE
             VALUE "InternalName", "ScreensaverStatus"
+            VALUE "LegalCopyright", "Copyright 2026-2027 JimorMarlow"
             VALUE "OriginalFilename", "ScreensaverStatus.exe"
             VALUE "ProductName", "Particle Screensaver"
             VALUE "ProductVersion", APP_VERSION_PRODUCT

@@ -1,9 +1,12 @@
 # Particle Screensaver
 
 [![Release](https://img.shields.io/github/v/release/JimorMarlow/screensaver-particles?label=release&color=2f81f7)](https://github.com/JimorMarlow/screensaver-particles/releases/latest)
-[![Version](https://img.shields.io/badge/Version-1.6.0-2f81f7)](VERSION)
+[![Version](https://img.shields.io/badge/Version-1.6.1-2f81f7)](VERSION)
+[![License](https://img.shields.io/badge/License-Apache%202.0-2f81f7)](LICENSE)
 ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
 ![DirectX 12](https://img.shields.io/badge/DirectX-12-22c55e)
+
+[Code signing policy](docs/code-signing-policy.md) · [Privacy policy](PRIVACY.md) · [Security policy](SECURITY.md)
 
 Живая экранная заставка для Windows: светящиеся синие частицы вылетают из-за
 экрана, замедляются и образуют облако, затем собираются в системные часы и
@@ -75,15 +78,33 @@
 необязательная утилита. Если вы скачали только `.scr`, его тоже достаточно для
 работы заставки.
 
+### Что изменяется в системе
+
+Установка и запуск не требуют прав администратора и не меняют системные
+каталоги. Изменяются только данные текущего пользователя:
+
+- файлы `ParticleScreensaver.scr`, `ScreensaverStatus.exe` и документация
+  копируются в `%LOCALAPPDATA%\ParticleScreensaver`;
+- в `HKCU\Control Panel\Desktop\SCRNSAVE.EXE` записывается путь к выбранной
+  заставке;
+- настройки заставки хранятся в `HKCU\Software\ParticleScreensaver`
+  (`SettingsVersion`, `RibbonsEnabled`, `GlowFalloff`);
+- `scripts\publish-local.ps1` делает только эти изменения в профиле
+  пользователя. Он не устанавливает службы, драйверы, задачи планировщика
+  или сетевые правила.
+
 **Требования:** Windows 10 или 11 x64, видеокарта с DirectX 12, установленный
 Visual C++ Redistributable 2015–2022 x64. Проверено на Windows 11 и
 NVIDIA GeForce RTX 4070.
 
-> **О подписи.** Файлы релиза подписаны локальным самоподписанным сертификатом
-> разработчика. На другой машине он не является доверенным, поэтому Windows
-> SmartScreen может показать предупреждение о неизвестном издателе. Публичной
-> доверенной подписи у сборки нет. Целостность загрузки можно проверить по
-> `SHA256SUMS.txt` из релиза.
+> **Code signing policy.** Для официальных релизов проекта заявлена открытая
+> подпись: **Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)**.
+> Пока заявка не одобрена, релиз 1.6.0 подписан только локальным
+> самоподписанным сертификатом разработчика (`CN=Particle Screensaver Local Dev`).
+> На другой машине этот сертификат не является доверенным, поэтому SmartScreen
+> может показать предупреждение о неизвестном издателе. Проверить целостность
+> загрузки можно по `SHA256SUMS.txt`. Подробнее —
+> [docs/code-signing-policy.md](docs/code-signing-policy.md).
 
 ## Использование
 
@@ -163,6 +184,44 @@ Screensaver** → **Настройки** либо запустите `.scr /c`. 
 
 ![Unicode-статус: Done ✅, собранный из частиц](docs/screenshots/status-unicode.png)
 
+## Удаление
+
+1. Откройте «Параметры экранной заставки» Windows и выберите другую заставку
+   (или `(нет)`). Это заменяет значение
+   `HKCU\Control Panel\Desktop\SCRNSAVE.EXE`; при необходимости удалите его
+   в `regedit` вручную.
+2. Закройте окно настроек заставки и удалите папку
+   `%LOCALAPPDATA%\ParticleScreensaver` (файлы заставки, helper и
+   документация).
+3. Удалите ключ `HKCU\Software\ParticleScreensaver`, если он создан
+   (`SettingsVersion`, `RibbonsEnabled`, `GlowFalloff`).
+4. Установщик `scripts\publish-local.ps1` не требует UAC и меняет только
+   HKCU и файлы в профиле пользователя; системные службы, драйверы и задачи
+   планировщика он не создаёт.
+
+## Приватность и безопасность
+
+Заставка не открывает сетевых подключений, не собирает телеметрию и не
+передаёт данные на другие системы. Необязательный канал статуса — локальная
+разделяемая память текущей сессии Windows, доступная другим локальным
+процессам; не отправляйте туда секреты. Настройки хранятся только в HKCU, а
+файлы — в `%LOCALAPPDATA%`. Подробнее:
+[PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md) и
+[docs/code-signing-policy.md](docs/code-signing-policy.md).
+
+Уязвимости сообщайте приватно через
+[GitHub Security Advisories](https://github.com/JimorMarlow/screensaver-particles/security/advisories/new),
+не публикуя детали и секреты в открытом issue.
+
+## Лицензия
+
+Исходники, скрипты, изображения и документация проекта распространяются
+по **Apache License 2.0**; Copyright 2026-2027 JimorMarlow. Полный текст —
+[LICENSE](LICENSE). Сторонние системные компоненты (Windows SDK, MSVC
+runtime, DirectX/Direct2D/DirectWrite, WIC и системные шрифты Segoe UI)
+перечислены в [NOTICE](NOTICE); они не перелицензируются Apache-2.0 и не
+входят в репозиторий. Проект не содержит проприетарных компонентов.
+
 ## Сборка из исходников
 
 Нужны Windows 10/11 x64, Visual Studio 2022 Build Tools с workload
@@ -221,10 +280,11 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 
 ## Версия
 
-Текущая версия репозитория — **1.6.0** ([VERSION](VERSION), SemVer
+Текущая версия репозитория — **1.6.1** ([VERSION](VERSION), SemVer
 `MAJOR.MINOR.PATCH`). Версия встроена в ресурсы `.exe`/`.scr`; правила её
 повышения и формат коммитов описаны в [AGENTS.md](AGENTS.md).
 
-Текущий опубликованный релиз — **1.6.0** (02.01.2027); он включает изменения
-этапов 7–10. Список изменений и файлы для загрузки — на странице
+Последний опубликованный релиз — **1.6.0** (02.01.2027); он включает
+изменения этапов 7–10. В `main` сейчас версия 1.6.1 с CI-сборкой, проверкой
+метаданных PE и SBOM. Список изменений и файлы для загрузки — на странице
 [GitHub Releases](https://github.com/JimorMarlow/screensaver-particles/releases).

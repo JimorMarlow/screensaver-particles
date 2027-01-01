@@ -1,0 +1,85 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Build-only workflow: nothing here can write repository contents or publish a release.
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          & $vswhere -latest -products * -property installationVersion
+          Get-Command cl.exe -ErrorAction SilentlyContinue | Out-Null
+          python --version
+
+      - name: Build Release
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release
+
+      - name: Build Debug
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Debug
+
+      - name: Version metadata and required files
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          foreach ($path in @('build\Release\ParticleScreensaver.scr','build\Release\ScreensaverStatus.exe','build\Release\ScreensaverParticles.exe')) {
+            if (-not (Test-Path -LiteralPath $path)) { throw "Missing build output: $path" }
+            $vi = (Get-Item -LiteralPath $path).VersionInfo
+            Write-Output "$path ProductName=$($vi.ProductName) ProductVersion=$($vi.ProductVersion) FileVersion=$($vi.FileVersion) OriginalFilename=$($vi.OriginalFilename)"
+            if ($vi.ProductName -ne 'Particle Screensaver' -or $vi.ProductVersion -ne $version) { throw "Version metadata mismatch: $path" }
+          }
+
+      - name: Smoke tests (helper, preview, full-screen exit)
+        shell: pwsh
+        run: powershell.exe -NoProfile -Sta -ExecutionPolicy Bypass -File tests\smoke.ps1 -Scr build\Release\ParticleScreensaver.scr -StatusHelper build\Release\ScreensaverStatus.exe
+
+      - name: Package unsigned release artifact and SBOM
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\package-release.ps1 -Configuration Release -OutputDirectory build\ci-release
+
+      - name: Record hashes
+        shell: pwsh
+        run: |
+          Get-Content build\ci-release\SHA256SUMS.txt | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+          Get-FileHash -Algorithm SHA256 build\Release\ParticleScreensaver.scr,build\Release\ScreensaverStatus.exe | Format-Table -AutoSize
+
+      - name: Upload unsigned release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-release
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/Release/ParticleScreensaver.scr
+            build/Release/ScreensaverStatus.exe
+            build/ci-release/ParticleScreensaver-v*.zip
+            build/ci-release/SHA256SUMS.txt
+            build/ci-release/sbom.cdx.json

@@ -1,0 +1,13 @@
+Particle Screensaver
+Copyright 2026-2027 JimorMarlow
+
+This repository and its release archives contain no bundled third-party
+source-code libraries or proprietary components.
+
+The Windows x64 build uses components supplied by Microsoft as part of the
+Windows SDK, MSVC toolchain, DirectX 12, Direct2D, DirectWrite, Windows
+Imaging Component and the Visual C++ runtime. These components are governed
+by Microsoft's own license terms and are not relicensed by this project's
+Apache-2.0 license. The application also uses the Segoe UI, Segoe UI Emoji
+and Segoe UI Symbol fonts installed with Windows; those fonts are not
+redistributed in the repository or release archives.

@@ -109,6 +109,28 @@ $scrPath = Join-Path $root "$outDir\ParticleScreensaver.scr"
 Write-Host "Built: $exePath"
 Write-Host "Built: $helperPath"
 
+function Assert-PeVersionInfo {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ExpectedOriginalFilename,
+        [Parameter(Mandatory = $true)][string]$ExpectedDescription
+    )
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "Expected build output is missing: $Path"
+    }
+    $info = (Get-Item -LiteralPath $Path).VersionInfo
+    $expectedFileVersion = "$versionMajor.$versionMinor.$versionPatch.0"
+    if ($info.ProductName -ne 'Particle Screensaver' -or
+        $info.ProductVersion -ne $version -or
+        $info.FileVersion -ne $expectedFileVersion -or
+        $info.OriginalFilename -ne $ExpectedOriginalFilename -or
+        $info.FileDescription -ne $ExpectedDescription) {
+        throw ("Version resource mismatch for {0}: ProductName='{1}', ProductVersion='{2}', FileVersion='{3}', OriginalFilename='{4}', FileDescription='{5}'." -f `
+            $Path, $info.ProductName, $info.ProductVersion, $info.FileVersion, $info.OriginalFilename, $info.FileDescription)
+    }
+    Write-Host ("Metadata OK: {0} (ProductName=Particle Screensaver, ProductVersion={1}, FileVersion={2})" -f (Split-Path -Leaf $Path), $info.ProductVersion, $info.FileVersion)
+}
+
 # Optional local development signing. Configure once with scripts\setup-local-signing.ps1.
 # The certificate and its non-exportable private key live in Cert:\CurrentUser\My;
 # only the thumbprint and public certificate are kept in the gitignored .signing folder.
@@ -149,6 +171,9 @@ if (Test-Path -LiteralPath $thumbFile) {
 
 # HLSL is embedded in the PE resource, so this signed .scr is self-contained.
 Copy-Item -LiteralPath $exePath -Destination $scrPath -Force
+Assert-PeVersionInfo -Path $exePath -ExpectedOriginalFilename 'ParticleScreensaver.scr' -ExpectedDescription 'Particle Screensaver'
+Assert-PeVersionInfo -Path $helperPath -ExpectedOriginalFilename 'ScreensaverStatus.exe' -ExpectedDescription 'Particle Screensaver Status Helper'
+Assert-PeVersionInfo -Path $scrPath -ExpectedOriginalFilename 'ParticleScreensaver.scr' -ExpectedDescription 'Particle Screensaver'
 $scrSignature = Get-AuthenticodeSignature -LiteralPath $scrPath
 if ($scrSignature.Status -ne 'Valid' -and (Test-Path -LiteralPath $thumbFile)) {
     throw "Signature verification failed for $scrPath : $($scrSignature.Status)"

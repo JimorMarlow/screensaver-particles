@@ -1,0 +1,102 @@
+# TEMPLATE — do not copy to .github/workflows until SignPath approves the project
+# and the signing secrets/variables and artifact configuration are configured.
+# Place at .github/workflows/release.yml after approval.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build-for-signing
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build Release
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release
+      - name: Build Debug
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Debug
+      - name: Smoke tests
+        shell: pwsh
+        run: powershell.exe -NoProfile -Sta -ExecutionPolicy Bypass -File tests\smoke.ps1 -Scr build\Release\ParticleScreensaver.scr -StatusHelper build\Release\ScreensaverStatus.exe
+      - name: Upload unsigned binaries for SignPath
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binaries
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/Release/ParticleScreensaver.scr
+            build/Release/ScreensaverStatus.exe
+
+  sign-and-release:
+    name: sign-and-release
+    needs: build
+    runs-on: windows-latest
+    environment: signing
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Submit SignPath request and download signed binaries
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          output-artifact-directory: signed
+          wait-for-completion: 'true'
+          wait-for-completion-timeout-in-seconds: 3600
+      - name: Verify signed metadata and Authenticode
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\verify-signed-release.ps1 -Directory signed
+      - name: Stage signed release and recompute checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path build\Release -Force | Out-Null
+          Copy-Item signed\ParticleScreensaver.scr,build\Release\ParticleScreensaver.scr -Force
+          Copy-Item signed\ScreensaverStatus.exe,build\Release\ScreensaverStatus.exe -Force
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\package-release.ps1 -Configuration Release -OutputDirectory build\release
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $notes = "docs\releases\${{ github.ref_name }}.md"
+          $assets = @(
+            "build\release\ParticleScreensaver-v$version.zip",
+            "build\release\ParticleScreensaver.scr",
+            "build\release\ScreensaverStatus.exe",
+            "build\release\sbom.cdx.json",
+            "build\release\SHA256SUMS.txt"
+          )
+          & gh release create "${{ github.ref_name }}" @assets --title "Particle Screensaver $version" --notes-file $notes --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }

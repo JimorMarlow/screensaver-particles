@@ -42,6 +42,7 @@ BEGIN
             VALUE "FileDescription", "Particle Screensaver"
             VALUE "FileVersion", APP_VERSION_FILE
             VALUE "InternalName", "ParticleScreensaver"
+            VALUE "LegalCopyright", "Copyright 2026-2027 JimorMarlow"
             VALUE "OriginalFilename", "ParticleScreensaver.scr"
             VALUE "ProductName", "Particle Screensaver"
             VALUE "ProductVersion", APP_VERSION_PRODUCT
