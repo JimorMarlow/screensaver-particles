@@ -129,7 +129,7 @@ ENTERING/IDLE/FLY_OUT; FLY_OUT заменяет SCATTERING; ленты — не�
 SignPath Foundation и ручное подтверждение релизов приняты.
 
 Текущее состояние: v1.0 опубликован 30.12.2026; этапы 7–9 реализованы и
-проверены 01.01.2027 (версия репозитория 1.4.0). Пункты этапов 10–11 ещё не
+проверены 01.01.2027 (версия репозитория 1.5.0). Пункты этапов 10–11 ещё не
 выполнены.
 
 
@@ -286,10 +286,18 @@ SignPath Foundation и ручное подтверждение релизов п
 
 Фактически по этапу 9: диалог — ресурс 201 в src/screensaver.rc (заголовок
 «Particle Screensaver — настройки», флажок 1001, OK/Отмена/Применить);
-настройки — HKCU\Software\ParticleScreensaver, SettingsVersion=1,
-RibbonsEnabled DWORD. /s и /p читают значение при старте и опрашивают HKCU
+настройки — HKCU\Software\ParticleScreensaver, SettingsVersion=2,
+RibbonsEnabled и GlowFalloff DWORD. /s и /p читают значение при старте и опрашивают HKCU
 каждые 250 мс; ParticleSystem::SetRibbonsEnabled очищает/пересоздаёт mesh
 без перезапуска цикла. Проверки: docs/stage9-verification.md.
+
+☑ Расширение этапа 9 (01.01.2027, v1.5.0):
+  - в диалог добавлена строка версии из VERSION;
+  - языки RU/EN/ZH выбираются по языку интерфейса Windows, fallback EN;
+  - ползунок «Затухание свечения частиц» 0–100% (GlowFalloff, default 100)
+    регулирует яркость широкого ареола через gGlow.x в шейдере частиц,
+    центральное ядро сохраняется; применяется live без перезапуска;
+  - SettingsVersion=2, старые настройки v1.4 читаются с GlowFalloff=100.
 
 Этап 10: Unicode-статусы для будущего плагина dsh desktop
 

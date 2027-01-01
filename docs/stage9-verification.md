@@ -1,6 +1,6 @@
 # Этап 9 — настройки заставки и отключение лент
 
-Дата проверки: 01.01.2027, версия 1.4.0.
+Дата проверки: 01.01.2027, версия 1.5.0.
 
 ## Реализация
 
@@ -8,7 +8,9 @@
   (`DialogBoxParamW`, ресурс `201` в `src/screensaver.rc`), заголовок
   «Particle Screensaver — настройки». Внутри:
   - флажок **«Показывать фоновые ленты»** (по умолчанию включён);
-  - кнопки **OK**, **Отмена**, **Применить**.
+  - ползунок **«Затухание свечения частиц»** 0–100% (по умолчанию 100%);
+  - кнопки **OK**, **Отмена**, **Применить**;
+  - строка версии внизу окна (из `VERSION` / `APP_VERSION_PRODUCT_W`).
   Родитель из `/c:<HWND>` проверяется через `IsWindow` и используется как
   владелец диалога; без родителя диалог всё равно открывается. Стандартный
   dialog manager обеспечивает Tab, Space, Enter, Esc и закрытие крестиком.
@@ -16,20 +18,44 @@
   оставляет окно открытым; **Отмена**/Esc/крестик не сохраняют изменения.
   Ошибка записи показывает сообщение и не закрывает диалог.
 - Настройки хранятся в `HKCU\Software\ParticleScreensaver`:
-  `SettingsVersion` (DWORD, текущая схема = 1) и `RibbonsEnabled`
-  (DWORD 0/1). Ключа/значений нет → ленты включены. Неизвестная будущая
+  `SettingsVersion` (DWORD, текущая схема = 2), `RibbonsEnabled`
+  (DWORD 0/1) и `GlowFalloff` (DWORD 0…100). Ключа/значений нет → ленты
+  включены, затухание 100%. Схема 1 (v1.4) читается с GlowFalloff=100.
+  Неизвестная будущая
   версия схемы → безопасное значение по умолчанию. Права администратора не
   нужны; используется `src/screensaver_settings.cpp`.
 - `ParticleSystem::Initialize(..., ribbonsEnabled)` получает сохранённое
   значение для `/s` и `/p`. В `RenderLoop` настройка опрашивается раз в 250 мс:
   изменившийся `RibbonsEnabled` вызывает `SetRibbonsEnabled(...)` без
-  перезапуска цикла.
+  перезапуска цикла; `GlowFalloff` передаётся в `DX12Renderer::RenderFrame`
+  как `gGlow.x` и применяется к шейдеру частиц в том же кадре.
 - При выключенных лентах `ParticleSystem` не строит ribbon mesh: `RebuildRibbons()`
   и `BuildRibbonMesh()` пропускаются/очищают буферы. `SetRibbonsEnabled(false)`
   сразу очищает вершины и индексы; `true` создаёт новую тему и mesh.
   Частицы, FSM, статус и тайминг текста не меняются. Включение возвращает
   ленты в текущем цикле (в `IDLE` — полностью, в других фазах — с текущим
   fade/recede). При выключенных лентах смена темы не запускается.
+
+### Расширения v1.5.0
+
+- **Версия в окне настроек.** Внизу диалога выводится `Версия 1.5.0` /
+  `Version 1.5.0` / `版本 1.5.0`; строка строится из `VERSION` через
+  сгенерированный `APP_VERSION_PRODUCT_W`.
+- **Языки.** `src/screensaver_localization.cpp` выбирает строки по
+  `GetUserDefaultUILanguage()` (при неподдерживаемом языке — по
+  `GetSystemDefaultUILanguage()`, затем английский). Поддержаны русский,
+  английский и китайский (упрощённые строки для любого `LANG_CHINESE`).
+  Для QA/скриншотов есть переменная `PARTICLE_SCREENSAVER_UI_LANG=en|zh|ru`;
+  без неё язык всегда берётся из Windows.
+- **Затухание свечения частиц.** `glowFalloffPercent` (0…100) — яркость
+  широкого ареола: 0% оставляет только центральное ядро, 100% даёт прежний
+  вид. В `PSMain` `halo = falloff * 0.55 * gGlow.x`, `corePart =
+  falloff * 0.45 * exp(-r²*8)`; при `gGlow.x=1` формула совпадает с v1.4.
+  Настройка применяется к частицам и тексту без перезапуска.
+- **Диалог:** ресурс `201` расширен до 260×132 DLU: `LTEXT` 1003/1004
+  (подпись/значение), `msctls_trackbar32` 1005, `LTEXT` 1006 (версия);
+  `InitCommonControlsEx(ICC_BAR_CLASSES)` в `ShowSettings`. `WM_HSCROLL`
+  обновляет текст процента; `OK`/`Применить` сохраняют `GlowFalloff`.
 
 ## Автоматические проверки
 
@@ -41,13 +67,14 @@
 переключает их через Win32. Результат: **DIALOG TEST: PASS**.
 
 ```text
-DIALOG hwnd=0x4A0808 class='#32770'
+DIALOG hwnd=0x200868 class='#32770'
 DEFAULTS check=1 (expect 1)
-SHOT settings-dialog.png (471x219)
-APPLY saved RibbonsEnabled=0 (expect 0), dialogOpen=True
+VERSION text='Версия 1.5.0' glow='100%' slider=100 range=0..100
+SHOT settings-dialog.png (471x287)
+APPLY saved RibbonsEnabled=0 (expect 0), GlowFalloff=37 (expect 37), dialogOpen=True
 CANCEL after checkbox change leaves RibbonsEnabled=0 (expect 0)
-REOPEN check=0 (expect 0)
-SHOT settings-disabled.png (471x219)
+REOPEN check=0 (expect 0), slider=37 (expect 37)
+SHOT settings-disabled.png (471x287)
 OK saved RibbonsEnabled=1 (expect 1)
 ESC left RibbonsEnabled=1 (expect 1)
 KEYBOARD after Space check=0 (expect 0)
@@ -61,6 +88,12 @@ DIALOG TEST: PASS
 OK сохраняет 1; Esc отменяет переключение; Space переключает флажок,
 Tab меняет фокус, Enter активирует OK. Скриншот диалога —
 [docs/screenshots/settings-dialog.png](screenshots/settings-dialog.png).
+
+Тот же сценарий прогнан с `PARTICLE_SCREENSAVER_UI_LANG=en` и `zh`: все
+проверки прошли, версия и подписи отображаются на выбранном языке.
+Скриншоты: [English](screenshots/settings-dialog-en.png),
+[中文](screenshots/settings-dialog-zh.png). Без QA-переменной язык берётся
+из `GetUserDefaultUILanguage()`; на текущей системе это русский.
 
 `build/stage9_parent_test.ps1`: запуск с `/c:<HWND>` даёт
 `dialogOwner == parent` (`PARENT TEST: PASS`).
@@ -80,6 +113,13 @@ Tab меняет фокус, Enter активирует OK. Скриншот д�
 
 Контактный лист: `build/screenshots/stage9/live-toggle-contact.png`.
 
+`build/stage9_glow_test.ps1` меняет `GlowFalloff` у работающего `/p`:
+`glow-100.png` → `glow-000.png` → `glow-050.png` → `glow-100-again.png`.
+Сумма RGB по кадру: 23.32M → 11.13M → 17.51M → 23.33M; ярких пикселей:
+5706 → 927 → 3201 → 5759. Это подтверждает, что ползунок меняет именно
+ареол, не трогая ядро, и применяется без перезапуска. Контактный лист:
+`build/screenshots/stage9_glow/glow-contact.png`.
+
 `build/stage9_particles_test.cpp`: **PASS** — при старте с
 `ribbonsEnabled=false` mesh не строится, в IDLE остаётся 0 вершин при 1600
 частицах; `SetRibbonsEnabled(true)` в работающем цикле даёт 970 вершин и
@@ -91,8 +131,8 @@ Tab меняет фокус, Enter активирует OK. Скриншот д�
   медленный изгиб, цикл ~30 с.
 - `build/stage7_fsm_test.cpp`: **PASS** — 1600 частиц, случайные траектории,
   фазы и стыки не изменились.
-- Release/Debug MSVC x64 собираются; версия ресурсов 1.4.0 /
-  1.4.0.0; подпись `.scr` и helper действительна.
+- Release/Debug MSVC x64 собираются; версия ресурсов 1.5.0 /
+  1.5.0.0; подпись `.scr` и helper действительна.
 - После финальной сборки повторён полноэкранный тест на двух мониторах:
   ввод закрывает заставку за <50 мс.
 
@@ -114,8 +154,8 @@ Tab меняет фокус, Enter активирует OK. Скриншот д�
    флажок, Enter нажимает OK, Esc отменяет; крестик закрывает без сохранения.
 6. В командной строке выполнить
    `reg query HKCU\Software\ParticleScreensaver` и убедиться в наличии DWORD
-   `SettingsVersion=1`, `RibbonsEnabled=0/1`. Удалить ключ — при следующем
-   запуске ленты снова включены.
+   `SettingsVersion=2`, `RibbonsEnabled=0/1`, `GlowFalloff=0…100`. Удалить
+   ключ — при следующем запуске ленты снова включены, затухание 100%.
 7. Выключить ленты, закрыть диалог, перезапустить `/s` и `/p`: лент нет,
    частицы и часы/дата рисуются как обычно. Включить обратно через диалог.
 8. Запустить `.scr /c` без родителя и `.scr /c:<HWND>` из панели: в обоих
@@ -124,3 +164,13 @@ Tab меняет фокус, Enter активирует OK. Скриншот д�
 9. Дополнительно (негативный сценарий): временно записать в
    `SettingsVersion` значение 99 — настройки должны откатиться к безопасному
    значению по умолчанию (ленты включены); затем восстановить/удалить ключ.
+10. Проверить строку версии внизу диалога: она должна совпадать с
+    `VERSION` (сейчас `1.5.0`).
+11. На системах с русским, английским и китайским языком интерфейса Windows
+    открыть `/c`: заголовок, флажок, подпись ползунка, кнопки и версия
+    должны быть на соответствующем языке. Для QA можно временно задать
+    `PARTICLE_SCREENSAVER_UI_LANG=en|zh|ru`.
+12. Запустить предпросмотр, открыть `/c`, подёргать ползунок «Затухание
+    свечения частиц» (0%, 50%, 100%) и нажать Применить: ареол частиц
+    должен менять яркость без перезапуска, центральное ядро остаётся.
+    Закрыть без сохранения — значение должно вернуться к сохранённому.

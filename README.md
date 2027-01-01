@@ -1,7 +1,7 @@
 # Particle Screensaver
 
 [![Release](https://img.shields.io/github/v/release/JimorMarlow/screensaver-particles?label=release&color=2f81f7)](https://github.com/JimorMarlow/screensaver-particles/releases/latest)
-[![Version](https://img.shields.io/badge/Version-1.4.0-2f81f7)](VERSION)
+[![Version](https://img.shields.io/badge/Version-1.5.0-2f81f7)](VERSION)
 ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
 ![DirectX 12](https://img.shields.io/badge/DirectX-12-22c55e)
 
@@ -110,17 +110,28 @@ NVIDIA GeForce RTX 4070.
 
 Откройте «Параметры экранной заставки» Windows → выберите **Particle
 Screensaver** → **Настройки** либо запустите `.scr /c`. В диалоге есть
-флажок **«Показывать фоновые ленты»** (по умолчанию включён) и кнопки
-**OK**, **Отмена**, **Применить**.
+флажок **«Показывать фоновые ленты»** (по умолчанию включён), ползунок
+**«Затухание свечения частиц»** (0–100%, по умолчанию 100%), кнопки
+**OK**, **Отмена**, **Применить** и номер версии внизу окна.
 
 ![Диалог настроек Particle Screensaver](docs/screenshots/settings-dialog.png)
+
+Язык диалога выбирается по языку интерфейса Windows: русский, английский
+или китайский; для остальных языков используется английский. Примеры:
+[English](docs/screenshots/settings-dialog-en.png) ·
+[中文](docs/screenshots/settings-dialog-zh.png).
 
 - **OK** сохраняет настройку и закрывает диалог.
 - **Применить** сохраняет её, оставляя диалог открытым.
 - **Отмена** / **Esc** закрывает без сохранения не применённых изменений.
 - Настройка хранится в `HKCU\Software\ParticleScreensaver`
-  (`SettingsVersion = 1`, `RibbonsEnabled = 0/1`), права администратора не
-  нужны. Если значения отсутствуют, ленты включены.
+  (`SettingsVersion = 2`, `RibbonsEnabled = 0/1`, `GlowFalloff = 0…100`),
+  права администратора не нужны. Если значения отсутствуют, ленты включены,
+  а затухание свечения равно 100%.
+- **Затухание свечения частиц** регулирует яркость широкого ареола вокруг
+  каждой частицы: 0% оставляет только яркое ядро, 100% — исходный вид.
+  Центральное ядро не меняется; значение применяется к частицам и тексту
+  сразу, без перезапуска.
 - Сохранённое значение применяется к уже запущенным `/s` и `/p` в течение
   ~0,25 с (без перезапуска), а также учитывается при следующем запуске.
   При отключённых лентах их сетка не строится и не рисуется; частицы и
@@ -199,7 +210,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 
 ## Версия
 
-Текущая версия репозитория — **1.4.0** ([VERSION](VERSION), SemVer
+Текущая версия репозитория — **1.5.0** ([VERSION](VERSION), SemVer
 `MAJOR.MINOR.PATCH`). Версия встроена в ресурсы `.exe`/`.scr`; правила её
 повышения и формат коммитов описаны в [AGENTS.md](AGENTS.md).
 

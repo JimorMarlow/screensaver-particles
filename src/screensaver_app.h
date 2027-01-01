@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "dx12_renderer.h"
+#include "screensaver_settings.h"
 #include "status_channel.h"
 
 // Режимы запуска скринсейвера (аргументы /s, /c, /p):
@@ -68,6 +69,7 @@ private:
     RunMode mode_ = RunMode::Screensaver;
     std::wstring customText_;
     status_ipc::StatusChannel statusChannel_;
+    screensaver_settings::Settings settings_;
     ParticleSystem particles_;
     DX12Renderer renderer_;
     std::vector<HWND> windows_;

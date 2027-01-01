@@ -41,8 +41,9 @@ struct alignas(16) FrameConstants {
     XMFLOAT4 viewport;
     XMFLOAT4 bloom;
     XMFLOAT4 post;
+    XMFLOAT4 glow;
 };
-static_assert(sizeof(FrameConstants) == 192, "FrameConstants layout must match HLSL cbuffer");
+static_assert(sizeof(FrameConstants) == 208, "FrameConstants layout must match HLSL cbuffer");
 static_assert(sizeof(FrameConstants) <= 256, "cbuffer stride too small");
 
 std::wstring Utf8ToWide(const std::string& text) {
@@ -887,7 +888,7 @@ bool DX12Renderer::ResizeSwapChain(UINT index, UINT width, UINT height) {
 bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* instances,
                                UINT instanceCount, const RibbonVertex* ribbonVertices,
                                UINT ribbonVertexCount, const std::uint32_t* ribbonIndices,
-                               UINT ribbonIndexCount) {
+                               UINT ribbonIndexCount, float glowFalloff) {
     if (!commandList_ || !queue_ || !fence_ || !rootSignature_ || !particlePipeline_ ||
         !ribbonPipeline_ ||
         targets_.empty()) {
@@ -962,6 +963,7 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
         data.post = {1.0f / width, 1.0f / height,
                      1.0f / static_cast<float>(target.bloomWidth),
                      1.0f / static_cast<float>(target.bloomHeight)};
+        data.glow = {std::clamp(glowFalloff, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f};
 
         const UINT slot = frameIndex_ * kMaxSwapChains + static_cast<UINT>(i);
         std::memcpy(mappedFrameConstants_ + static_cast<size_t>(slot) * kConstantBufferStride,

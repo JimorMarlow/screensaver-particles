@@ -17,6 +17,7 @@ cbuffer PerFrame : register(b0)
     float4 gViewport;       // xy = размер цели, zw = 1/width, 1/height
     float4 gBloom;          // x = intensity, y = threshold, z = knee, w = blur radius
     float4 gPost;           // xy = 1/scene size, zw = 1/bloom size
+    float4 gGlow;           // x = particle halo brightness [0,1]; core stays visible
 };
 
 Texture2D gSource : register(t0);
@@ -90,7 +91,11 @@ float4 PSMain(ParticleVSOut input) : SV_Target
     const float edge = saturate(1.0f - radiusSquared);
     const float falloff = edge * edge;
     const float core = exp(-radiusSquared * 8.0f);
-    const float strength = saturate(falloff * (0.55f + 0.45f * core) * input.color.a);
+    // 0.55 * falloff is the broad halo; 0.45 * falloff * core is the central
+    // core. gGlow.x scales only the halo (1 = original look, 0 = core only).
+    const float halo = falloff * 0.55f * gGlow.x;
+    const float corePart = falloff * 0.45f * core;
+    const float strength = saturate((halo + corePart) * input.color.a);
 
     return float4(input.color.rgb * strength, strength);
 }

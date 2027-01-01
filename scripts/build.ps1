@@ -50,6 +50,7 @@ $versionHeader = @(
     "#define APP_VERSION_PATCH $versionPatch"
     "#define APP_VERSION_FILE `"$versionMajor.$versionMinor.$versionPatch.0`""
     "#define APP_VERSION_PRODUCT `"$version`""
+    "#define APP_VERSION_PRODUCT_W L`"$version`""
     '#endif'
 )
 Set-Content -LiteralPath (Join-Path $root 'build\version_generated.h') -Value $versionHeader -Encoding ASCII
@@ -65,12 +66,12 @@ if ($Configuration -eq 'Debug') {
     $link = ''
 }
 
-$sources = 'src\main.cpp src\screensaver_app.cpp src\dx12_renderer.cpp src\particle_system.cpp src\text_rasterizer.cpp src\status_channel.cpp src\screensaver_settings.cpp'
+$sources = 'src\main.cpp src\screensaver_app.cpp src\dx12_renderer.cpp src\particle_system.cpp src\text_rasterizer.cpp src\status_channel.cpp src\screensaver_settings.cpp src\screensaver_localization.cpp'
 $resourceOut = "$outDir\screensaver.res"
 $statusResourceOut = "$outDir\screensaver_status.res"
 $resourceCommand = "rc.exe /nologo /fo $resourceOut src\screensaver.rc"
 $statusResourceCommand = "rc.exe /nologo /fo $statusResourceOut tools\screensaver_status.rc"
-$libraries = 'd3d12.lib dxgi.lib d3dcompiler.lib d2d1.lib dwrite.lib windowscodecs.lib ole32.lib uuid.lib advapi32.lib shell32.lib user32.lib gdi32.lib'
+$libraries = 'd3d12.lib dxgi.lib d3dcompiler.lib d2d1.lib dwrite.lib windowscodecs.lib ole32.lib uuid.lib advapi32.lib comctl32.lib shell32.lib user32.lib gdi32.lib'
 $cl = "cl $compile /Fo:$outDir\ /Fe:$outDir\ScreensaverParticles.exe $sources $resourceOut /link $link /SUBSYSTEM:WINDOWS $libraries"
 $helperCl = "cl $compile /Fo:$outDir\ /Fe:$outDir\ScreensaverStatus.exe tools\screensaver_status.cpp src\status_channel.cpp $statusResourceOut /link $link /SUBSYSTEM:CONSOLE"
 if ($Configuration -eq 'Debug') {

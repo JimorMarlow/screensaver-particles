@@ -5,12 +5,17 @@
 // ============================================================================
 
 #include "screensaver_app.h"
+#include "screensaver_localization.h"
 #include "screensaver_settings.h"
+#include "../build/version_generated.h"
 
+#include <commctrl.h>
 #include <shellapi.h>
+#include <algorithm>
 #include <limits>
 
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 
@@ -20,17 +25,33 @@ constexpr wchar_t kWindowClassName[] = L"ParticleScreensaverWindow";
 constexpr int kSettingsDialogId = 201;
 constexpr int kRibbonsCheckId = 1001;
 constexpr int kApplyButtonId = 1002;
+constexpr int kGlowLabelId = 1003;
+constexpr int kGlowValueId = 1004;
+constexpr int kGlowSliderId = 1005;
+constexpr int kVersionId = 1006;
+
+int GlowValueFromDialog(HWND dialog) {
+    const LRESULT value = SendDlgItemMessageW(dialog, kGlowSliderId, TBM_GETPOS, 0, 0);
+    return std::clamp(static_cast<int>(value), 0, 100);
+}
+
+void UpdateGlowValueText(HWND dialog) {
+    const std::wstring text = std::to_wstring(GlowValueFromDialog(dialog)) + L"%";
+    SetDlgItemTextW(dialog, kGlowValueId, text.c_str());
+}
 
 bool SaveSettingsFromDialog(HWND dialog) {
     screensaver_settings::Settings settings;
     settings.ribbonsEnabled =
         IsDlgButtonChecked(dialog, kRibbonsCheckId) == BST_CHECKED;
+    settings.glowFalloffPercent = GlowValueFromDialog(dialog);
     if (screensaver_settings::Save(settings)) {
         return true;
     }
+    const screensaver_localization::Strings& strings =
+        screensaver_localization::ForSystem();
     MessageBoxW(dialog,
-                L"Не удалось сохранить настройки в HKCU\\Software\\ParticleScreensaver.",
-                L"Particle Screensaver — настройки",
+                strings.saveError, strings.title,
                 MB_OK | MB_ICONERROR);
     return false;
 }
@@ -302,14 +323,36 @@ void ScreensaverApp::RequestExit() {
 // ---------------------------------------------------------------------------
 
 INT_PTR CALLBACK ScreensaverApp::SettingsDialogProc(HWND dialog, UINT msg,
-                                                    WPARAM wParam, LPARAM) {
+                                                    WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_INITDIALOG: {
         const screensaver_settings::Settings settings = screensaver_settings::Load();
+        const screensaver_localization::Strings& strings =
+            screensaver_localization::ForSystem();
+        SetWindowTextW(dialog, strings.title);
+        SetDlgItemTextW(dialog, kRibbonsCheckId, strings.ribbonsCheckbox);
+        SetDlgItemTextW(dialog, kGlowLabelId, strings.glowLabel);
+        SetDlgItemTextW(dialog, IDOK, strings.ok);
+        SetDlgItemTextW(dialog, IDCANCEL, strings.cancel);
+        SetDlgItemTextW(dialog, kApplyButtonId, strings.apply);
+        const std::wstring versionText =
+            std::wstring(strings.versionPrefix) + APP_VERSION_PRODUCT_W;
+        SetDlgItemTextW(dialog, kVersionId, versionText.c_str());
         CheckDlgButton(dialog, kRibbonsCheckId,
                        settings.ribbonsEnabled ? BST_CHECKED : BST_UNCHECKED);
+        SendDlgItemMessageW(dialog, kGlowSliderId, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+        SendDlgItemMessageW(dialog, kGlowSliderId, TBM_SETTICFREQ, 10, 0);
+        SendDlgItemMessageW(dialog, kGlowSliderId, TBM_SETPOS, TRUE,
+                            settings.glowFalloffPercent);
+        UpdateGlowValueText(dialog);
         return TRUE;
     }
+    case WM_HSCROLL:
+        if (reinterpret_cast<HWND>(lParam) == GetDlgItem(dialog, kGlowSliderId)) {
+            UpdateGlowValueText(dialog);
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
         case IDOK:
@@ -338,12 +381,17 @@ INT_PTR CALLBACK ScreensaverApp::SettingsDialogProc(HWND dialog, UINT msg,
 
 void ScreensaverApp::ShowSettings(HWND hwnd) {
     HWND owner = (hwnd && IsWindow(hwnd)) ? hwnd : nullptr;
+    INITCOMMONCONTROLSEX controls = {};
+    controls.dwSize = sizeof(controls);
+    controls.dwICC = ICC_BAR_CLASSES;
+    InitCommonControlsEx(&controls);
     const INT_PTR result = DialogBoxParamW(
         GetModuleHandleW(nullptr), MAKEINTRESOURCEW(kSettingsDialogId), owner,
         &ScreensaverApp::SettingsDialogProc, 0);
     if (result == -1) {
-        MessageBoxW(owner, L"Не удалось открыть окно настроек.",
-                    L"Particle Screensaver — настройки",
+        const screensaver_localization::Strings& strings =
+            screensaver_localization::ForSystem();
+        MessageBoxW(owner, strings.openError, strings.title,
                     MB_OK | MB_ICONERROR);
     }
 }
@@ -490,8 +538,8 @@ void ScreensaverApp::RunScreensaver(HINSTANCE hInstance, const std::wstring& cus
     SetForegroundWindow(windows_.front());
     SetFocus(windows_.front());
 
-    const screensaver_settings::Settings settings = screensaver_settings::Load();
-    if (!particles_.Initialize(customText_, PrimaryAspectRatio(), settings.ribbonsEnabled)) {
+    settings_ = screensaver_settings::Load();
+    if (!particles_.Initialize(customText_, PrimaryAspectRatio(), settings_.ribbonsEnabled)) {
         ShowError(L"Не удалось инициализировать текстовую анимацию:\n" + particles_.LastError());
         Cleanup();
         return;
@@ -565,8 +613,8 @@ void ScreensaverApp::PreviewScreensaver(HWND parentHwnd, HINSTANCE hInstance,
         return;
     }
 
-    const screensaver_settings::Settings settings = screensaver_settings::Load();
-    if (!particles_.Initialize(customText_, PrimaryAspectRatio(), settings.ribbonsEnabled)) {
+    settings_ = screensaver_settings::Load();
+    if (!particles_.Initialize(customText_, PrimaryAspectRatio(), settings_.ribbonsEnabled)) {
         ShowError(L"Не удалось инициализировать текстовую анимацию:\n" + particles_.LastError());
         Cleanup();
         return;
@@ -666,10 +714,11 @@ void ScreensaverApp::RenderLoop() {
         // picks the new value up within a quarter of a second.
         const ULONGLONG nowTick = GetTickCount64();
         if (nowTick >= nextSettingsPoll) {
-            const screensaver_settings::Settings settings = screensaver_settings::Load();
-            if (settings.ribbonsEnabled != particles_.RibbonsEnabled()) {
-                particles_.SetRibbonsEnabled(settings.ribbonsEnabled);
+            const screensaver_settings::Settings latest = screensaver_settings::Load();
+            if (latest.ribbonsEnabled != settings_.ribbonsEnabled) {
+                particles_.SetRibbonsEnabled(latest.ribbonsEnabled);
             }
+            settings_ = latest;
             nextSettingsPoll = nowTick + 250;
         }
 
@@ -686,7 +735,8 @@ void ScreensaverApp::RenderLoop() {
         if (!renderer_.RenderFrame(elapsedSeconds, particles_.Instances(),
                                     particles_.InstanceCount(), particles_.RibbonVertices(),
                                     particles_.RibbonVertexCount(), particles_.RibbonIndices(),
-                                    particles_.RibbonIndexCount())) {
+                                    particles_.RibbonIndexCount(),
+                                    settings_.glowFalloffPercent / 100.0f)) {
             ShowError(L"Ошибка рендеринга DirectX 12:\n" + renderer_.LastError());
             break;
         }

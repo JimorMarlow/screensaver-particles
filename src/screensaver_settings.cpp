@@ -9,7 +9,8 @@ namespace {
 constexpr wchar_t kSettingsKey[] = L"Software\\ParticleScreensaver";
 constexpr wchar_t kVersionValue[] = L"SettingsVersion";
 constexpr wchar_t kRibbonsValue[] = L"RibbonsEnabled";
-constexpr DWORD kCurrentSettingsVersion = 1;
+constexpr wchar_t kGlowValue[] = L"GlowFalloff";
+constexpr DWORD kCurrentSettingsVersion = 2;
 
 DWORD ReadDword(HKEY key, const wchar_t* name, bool* ok) {
     DWORD data = 0;
@@ -47,6 +48,11 @@ Settings Load() {
     if (ribbonsOk) {
         settings.ribbonsEnabled = ribbons != 0;
     }
+    bool glowOk = false;
+    const DWORD glow = ReadDword(key, kGlowValue, &glowOk);
+    if (glowOk) {
+        settings.glowFalloffPercent = static_cast<int>(glow > 100 ? 100 : glow);
+    }
     RegCloseKey(key);
     return settings;
 }
@@ -62,14 +68,21 @@ bool Save(const Settings& settings) {
 
     const DWORD version = kCurrentSettingsVersion;
     const DWORD ribbons = settings.ribbonsEnabled ? 1u : 0u;
+    const DWORD glow = static_cast<DWORD>(
+        settings.glowFalloffPercent < 0 ? 0 :
+        settings.glowFalloffPercent > 100 ? 100 : settings.glowFalloffPercent);
     const LSTATUS versionStatus = RegSetValueExW(
         key, kVersionValue, 0, REG_DWORD,
         reinterpret_cast<const BYTE*>(&version), sizeof(version));
     const LSTATUS ribbonsStatus = RegSetValueExW(
         key, kRibbonsValue, 0, REG_DWORD,
         reinterpret_cast<const BYTE*>(&ribbons), sizeof(ribbons));
+    const LSTATUS glowStatus = RegSetValueExW(
+        key, kGlowValue, 0, REG_DWORD,
+        reinterpret_cast<const BYTE*>(&glow), sizeof(glow));
     RegCloseKey(key);
-    return versionStatus == ERROR_SUCCESS && ribbonsStatus == ERROR_SUCCESS;
+    return versionStatus == ERROR_SUCCESS && ribbonsStatus == ERROR_SUCCESS &&
+           glowStatus == ERROR_SUCCESS;
 }
 
 } // namespace screensaver_settings

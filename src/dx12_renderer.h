@@ -55,7 +55,8 @@ public:
     // гауссов blur, composite в back buffer и Present.
     bool RenderFrame(float elapsedSeconds, const ParticleInstance* instances, UINT instanceCount,
                      const RibbonVertex* ribbonVertices, UINT ribbonVertexCount,
-                     const std::uint32_t* ribbonIndices, UINT ribbonIndexCount);
+                     const std::uint32_t* ribbonIndices, UINT ribbonIndexCount,
+                     float glowFalloff);
 
     // Индекс цели по HWND или -1, если окно не принадлежит рендереру.
     int FindSwapChain(HWND hwnd) const;
