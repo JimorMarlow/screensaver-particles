@@ -8,15 +8,17 @@
 // (ленты). DX12Renderer загружает готовый массив ParticleInstance в GPU.
 //
 // Конечный автомат:
-//   Entering -> Idle (10–15 c) -> FormingText -> ShowingText (5 c) -> FlyOut
+//   Entering -> Idle (11–11.5 c) -> FormingText -> ShowingText (5 c) -> FlyOut
 //   -> сброс -> Entering.
 // Все 1600 частиц участвуют во всех фазах. В Entering они летят из-за экрана
-// к своим местам в облаке, в FlyOut — уходят от центра за пределы экрана.
+// к своим местам по случайным траекториям, в FlyOut — разлетаются по
+// индивидуальным случайным направлениям за пределы экрана.
 // В FormingText частицы летят к контуру букв, полученному DirectWrite.
 // Каждая новая итерация получает свежие время/дату и новое случайное
-// смещение центра текста. Ленты — отдельный фоновый слой: они остаются
-// позади частиц и текста, а после каждого показа текста получают новую
-// случайную форму и один из десяти тёмных цветов.
+// смещение центра текста. Ленты — отдельный фоновый слой непрерывных полос
+// постоянной ширины: они остаются позади частиц и текста, медленно изгибаются,
+// а после каждого показа текста получают новую случайную форму и один из
+// десяти тёмных цветов.
 // ============================================================================
 
 #include <DirectXMath.h>
@@ -42,8 +44,27 @@ struct ParticleInstance {
 static_assert(sizeof(ParticleInstance) == 48,
               "ParticleInstance layout must match the HLSL vertex input layout");
 
+// Вершина непрерывной полосы фоновой ленты. position вычисляется в VS как
+// center + normal * halfWidth * uv.y; запись совпадает с RibbonInputLayout.
+struct RibbonVertex {
+    DirectX::XMFLOAT2 center;    // точка осевой линии в экранных координатах
+    DirectX::XMFLOAT2 normal;    // единичная нормаль в экранных единицах (с учётом aspect)
+    DirectX::XMFLOAT2 uv;        // x = параметр вдоль кривой [0,1], y = сторона [-1,1]
+    float halfWidth;             // постоянная полуширина в единицах половины высоты
+    float pad;
+    DirectX::XMFLOAT4 color;     // rgb — HDR-цвет, a — общий множитель прозрачности
+};
+
+static_assert(sizeof(RibbonVertex) == 48,
+              "RibbonVertex layout must match the HLSL ribbon input layout");
+
 class ParticleSystem {
 public:
+    static constexpr UINT kRibbonCount = 5;
+    static constexpr UINT kRibbonSegments = 96;
+    static constexpr UINT kMaxRibbonVertices = kRibbonCount * (kRibbonSegments + 1) * 2;
+    static constexpr UINT kMaxRibbonIndices = kRibbonCount * kRibbonSegments * 6;
+
     enum class Phase {
         Entering,      // вылет из-за экрана и торможение в начальное облако
         Idle,          // свободный полёт в облаке
@@ -68,9 +89,13 @@ public:
     std::uint32_t InstanceCount() const {
         return static_cast<std::uint32_t>(instances_.size());
     }
-    const ParticleInstance* RibbonInstances() const { return ribbonInstances_.data(); }
-    std::uint32_t RibbonInstanceCount() const {
-        return static_cast<std::uint32_t>(ribbonInstances_.size());
+    const RibbonVertex* RibbonVertices() const { return ribbonVertices_.data(); }
+    std::uint32_t RibbonVertexCount() const {
+        return static_cast<std::uint32_t>(ribbonVertices_.size());
+    }
+    const std::uint32_t* RibbonIndices() const { return ribbonIndices_.data(); }
+    std::uint32_t RibbonIndexCount() const {
+        return static_cast<std::uint32_t>(ribbonIndices_.size());
     }
 
     float ElapsedSeconds() const { return time_; }
@@ -97,22 +122,21 @@ private:
         float entryEase = 3.0f;            // индивидуальная кривая торможения
     };
 
-    // Лента: поток мягких вытянутых частиц вдоль кубической кривой Безье.
+    // Лента: непрерывная полоса постоянной ширины вдоль кубической Безье.
+    // p1/p2 — базовые положения контрольных точек; в BuildRibbonMesh они
+    // медленно смещаются синусами, деформируя форму крупными масштабами.
     struct Ribbon {
         DirectX::XMFLOAT2 p0;
         DirectX::XMFLOAT2 p1;
         DirectX::XMFLOAT2 p2;
         DirectX::XMFLOAT2 p3;
         float halfWidth = 0.0f;
-        float stretch = 1.0f;
-        float speed = 0.0f;       // циклов кривой в секунду
-        float phase = 0.0f;       // бегущий сдвиг вдоль кривой [0, 1)
-        float wobbleAmp = 0.0f;
-        float wobbleFreq = 0.0f;
-        float wobbleSpeed = 0.0f;
+        float swayPhase = 0.0f;
+        float swaySpeed = 0.0f;
+        float swayAmpX = 0.0f;
+        float swayAmpY = 0.0f;
         float alpha = 0.0f;
         DirectX::XMFLOAT4 color = {0.1f, 0.4f, 1.0f, 1.0f};
-        int beads = 0;
     };
 
     // Постоянная «ниточка» частицы на время текстового цикла.
@@ -130,8 +154,6 @@ private:
         float phase = 0.0f;               // индивидуальная фаза мерцания
     };
 
-    static DirectX::XMFLOAT2 BezierPoint(const Ribbon& ribbon, float s);
-    static DirectX::XMFLOAT2 BezierDerivative(const Ribbon& ribbon, float s);
     DirectX::XMFLOAT2 MotePosition(const Mote& mote) const;
     float MoteTwinkle(const Mote& mote) const;
 
@@ -143,7 +165,7 @@ private:
     // Фоновые ленты: всегда рисуются отдельным проходом до частиц.
     // recede = 0..1: плавный уход лент вглубь (яркость и размер ещё вдвое),
     // пока частицы собираются в текст и текст показан.
-    void BuildRibbonInstances(float fade, float recede);
+    void BuildRibbonMesh(float fade, float recede);
     // Новая случайная форма и цвет лент (не совпадает с предыдущим цветом).
     void RebuildRibbons();
     void AdvanceFreeFlight(float deltaSeconds);
@@ -156,7 +178,8 @@ private:
     std::vector<Mote> motes_;
     std::vector<Ribbon> ribbons_;
     std::vector<ParticleInstance> freeInstances_; // слоты свободного полёта
-    std::vector<ParticleInstance> ribbonInstances_; // фоновый слой лент
+    std::vector<RibbonVertex> ribbonVertices_; // сетка фоновых лент
+    std::vector<std::uint32_t> ribbonIndices_;
     std::vector<ParticleInstance> instances_;     // итог для GPU
     std::vector<TextSlot> textSlots_;
 

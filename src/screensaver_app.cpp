@@ -615,8 +615,9 @@ void ScreensaverApp::RenderLoop() {
             break;
         }
         if (!renderer_.RenderFrame(elapsedSeconds, particles_.Instances(),
-                                    particles_.InstanceCount(), particles_.RibbonInstances(),
-                                    particles_.RibbonInstanceCount())) {
+                                    particles_.InstanceCount(), particles_.RibbonVertices(),
+                                    particles_.RibbonVertexCount(), particles_.RibbonIndices(),
+                                    particles_.RibbonIndexCount())) {
             ShowError(L"Ошибка рендеринга DirectX 12:\n" + renderer_.LastError());
             break;
         }

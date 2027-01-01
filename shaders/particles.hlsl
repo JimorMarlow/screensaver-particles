@@ -96,6 +96,51 @@ float4 PSMain(ParticleVSOut input) : SV_Target
 }
 
 // ============================================================================
+// Фоновые ленты: непрерывная полоса (2 вершины на сечение, индексы — quads).
+// Постоянная полуширина, мягкие края и затухание к торцам. Вывод
+// премультиплицирован для отдельного ribbon-прохода (ONE / INV_SRC_ALPHA).
+// ============================================================================
+
+struct RibbonVSOut
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;       // x = параметр вдоль [0,1], y = сторона [-1,1]
+    float4 color : COLOR0;
+};
+
+RibbonVSOut RibbonVSMain(
+    float2 center : RIBBON_CENTER,
+    float2 normal : RIBBON_NORMAL,
+    float2 uv : RIBBON_UV,
+    float halfWidth : RIBBON_WIDTH,
+    float4 color : RIBBON_COLOR)
+{
+    // normal задана в экранных единицах с учётом aspect, поэтому halfWidth
+    // остаётся одинаковой по всей длине полосы.
+    const float2 screenPosition = center + normal * (halfWidth * uv.y);
+    const float4 viewPosition = mul(float4(screenPosition, 0.0f, 1.0f), gView);
+
+    RibbonVSOut output;
+    output.position = mul(viewPosition, gProjection);
+    output.uv = uv;
+    output.color = color;
+    return output;
+}
+
+float4 RibbonPSMain(RibbonVSOut input) : SV_Target
+{
+    // Центральная часть полосы залита равномерно, к краям — мягкий спад.
+    const float edge = saturate((1.0f - abs(input.uv.y)) / 0.16f);
+    const float edgeAlpha = edge * edge * (3.0f - 2.0f * edge);
+    // Плавное затухание к обоим торцам вдоль параметра кривой.
+    const float endAlpha =
+        smoothstep(0.0f, 0.08f, input.uv.x) *
+        (1.0f - smoothstep(0.89f, 1.0f, input.uv.x));
+    const float strength = saturate(input.color.a * edgeAlpha * endAlpha);
+    return float4(input.color.rgb * strength, strength);
+}
+
+// ============================================================================
 // Полноэкранный треугольник для постобработки.
 // ============================================================================
 

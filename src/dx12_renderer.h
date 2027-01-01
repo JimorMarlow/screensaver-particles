@@ -50,10 +50,12 @@ public:
     // Меняет размер swap chain и всех off-screen целей при WM_SIZE.
     bool ResizeSwapChain(UINT index, UINT width, UINT height);
 
-    // Один кадр: очистка сцены, фоновые ленты (alpha-blend), частицы поверх
-    // (additive), bright-pass, гауссов blur, composite в back buffer и Present.
+    // Один кадр: очистка сцены, фоновые ленты (индексированные triangle strips,
+    // premultiplied alpha-blend), частицы поверх (additive), bright-pass,
+    // гауссов blur, composite в back buffer и Present.
     bool RenderFrame(float elapsedSeconds, const ParticleInstance* instances, UINT instanceCount,
-                     const ParticleInstance* ribbonInstances, UINT ribbonInstanceCount);
+                     const RibbonVertex* ribbonVertices, UINT ribbonVertexCount,
+                     const std::uint32_t* ribbonIndices, UINT ribbonIndexCount);
 
     // Индекс цели по HWND или -1, если окно не принадлежит рендереру.
     int FindSwapChain(HWND hwnd) const;
@@ -144,6 +146,12 @@ private:
     // Вершинные буферы инстансов частиц: свой на каждый кадр in-flight.
     Microsoft::WRL::ComPtr<ID3D12Resource> particleInstanceUpload_[kFrameCount];
     ParticleInstance* mappedParticleInstances_[kFrameCount] = {};
+
+    // Сетка лент: вершинный и индексный upload на каждый кадр in-flight.
+    Microsoft::WRL::ComPtr<ID3D12Resource> ribbonVertexUpload_[kFrameCount];
+    RibbonVertex* mappedRibbonVertices_[kFrameCount] = {};
+    Microsoft::WRL::ComPtr<ID3D12Resource> ribbonIndexUpload_[kFrameCount];
+    std::uint32_t* mappedRibbonIndices_[kFrameCount] = {};
 
     UINT rtvDescriptorSize_ = 0;
     UINT cbvSrvUavDescriptorSize_ = 0;

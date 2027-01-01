@@ -169,6 +169,18 @@ void DX12Renderer::Shutdown() {
             mappedParticleInstances_[i] = nullptr;
         }
         particleInstanceUpload_[i].Reset();
+
+        if (mappedRibbonVertices_[i] && ribbonVertexUpload_[i]) {
+            ribbonVertexUpload_[i]->Unmap(0, nullptr);
+            mappedRibbonVertices_[i] = nullptr;
+        }
+        ribbonVertexUpload_[i].Reset();
+
+        if (mappedRibbonIndices_[i] && ribbonIndexUpload_[i]) {
+            ribbonIndexUpload_[i]->Unmap(0, nullptr);
+            mappedRibbonIndices_[i] = nullptr;
+        }
+        ribbonIndexUpload_[i].Reset();
     }
 
     particlePipeline_.Reset();
@@ -373,6 +385,8 @@ bool DX12Renderer::CreatePipelineStates() {
 
     ComPtr<ID3DBlob> particleVS;
     ComPtr<ID3DBlob> particlePS;
+    ComPtr<ID3DBlob> ribbonVS;
+    ComPtr<ID3DBlob> ribbonPS;
     ComPtr<ID3DBlob> fullscreenVS;
     ComPtr<ID3DBlob> brightPassPS;
     ComPtr<ID3DBlob> blurHorizontalPS;
@@ -387,6 +401,8 @@ bool DX12Renderer::CreatePipelineStates() {
     const ShaderRequest requests[] = {
         {"VSMain", "vs_5_0", &particleVS},
         {"PSMain", "ps_5_0", &particlePS},
+        {"RibbonVSMain", "vs_5_0", &ribbonVS},
+        {"RibbonPSMain", "ps_5_0", &ribbonPS},
         {"FullscreenVS", "vs_5_0", &fullscreenVS},
         {"BrightPassPS", "ps_5_0", &brightPassPS},
         {"BlurHorizontalPS", "ps_5_0", &blurHorizontalPS},
@@ -488,8 +504,28 @@ bool DX12Renderer::CreatePipelineStates() {
     if (FAILED(hr)) {
         return Fail(hr, L"CreateGraphicsPipelineState(particles)");
     }
+    D3D12_INPUT_ELEMENT_DESC ribbonInputLayout[] = {
+        {"RIBBON_CENTER", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
+         static_cast<UINT>(offsetof(RibbonVertex, center)),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"RIBBON_NORMAL", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
+         static_cast<UINT>(offsetof(RibbonVertex, normal)),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"RIBBON_UV", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
+         static_cast<UINT>(offsetof(RibbonVertex, uv)),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"RIBBON_WIDTH", 0, DXGI_FORMAT_R32_FLOAT, 0,
+         static_cast<UINT>(offsetof(RibbonVertex, halfWidth)),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"RIBBON_COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,
+         static_cast<UINT>(offsetof(RibbonVertex, color)),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
     D3D12_GRAPHICS_PIPELINE_STATE_DESC ribbonDesc = particleDesc;
+    ribbonDesc.VS = {static_cast<const BYTE*>(ribbonVS->GetBufferPointer()), ribbonVS->GetBufferSize()};
+    ribbonDesc.PS = {static_cast<const BYTE*>(ribbonPS->GetBufferPointer()), ribbonPS->GetBufferSize()};
     ribbonDesc.BlendState = ribbonBlend;
+    ribbonDesc.InputLayout = {ribbonInputLayout, _countof(ribbonInputLayout)};
     hr = device_->CreateGraphicsPipelineState(&ribbonDesc, IID_PPV_ARGS(&ribbonPipeline_));
     if (FAILED(hr)) {
         return Fail(hr, L"CreateGraphicsPipelineState(ribbons)");
@@ -574,6 +610,43 @@ bool DX12Renderer::CreateUploadBuffers() {
         if (FAILED(hr)) {
             mappedParticleInstances_[i] = nullptr;
             return Fail(hr, L"Map(ParticleInstance upload)");
+        }
+    }
+
+    // Сетка лент: вершины и индексы обновляются в upload каждого in-flight
+    // кадра, поэтому запись не пересекается с чтением предыдущего кадра.
+    const UINT64 ribbonVertexBytes =
+        static_cast<UINT64>(ParticleSystem::kMaxRibbonVertices) * sizeof(RibbonVertex);
+    for (UINT i = 0; i < kFrameCount; ++i) {
+        desc = MakeBufferDesc(ribbonVertexBytes);
+        hr = device_->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &desc,
+                                              D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                              IID_PPV_ARGS(&ribbonVertexUpload_[i]));
+        if (FAILED(hr)) {
+            return Fail(hr, L"CreateCommittedResource(RibbonVertex upload)");
+        }
+        hr = ribbonVertexUpload_[i]->Map(0, &readRange,
+                                         reinterpret_cast<void**>(&mappedRibbonVertices_[i]));
+        if (FAILED(hr)) {
+            mappedRibbonVertices_[i] = nullptr;
+            return Fail(hr, L"Map(RibbonVertex upload)");
+        }
+    }
+    const UINT64 ribbonIndexBytes =
+        static_cast<UINT64>(ParticleSystem::kMaxRibbonIndices) * sizeof(std::uint32_t);
+    for (UINT i = 0; i < kFrameCount; ++i) {
+        desc = MakeBufferDesc(ribbonIndexBytes);
+        hr = device_->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &desc,
+                                              D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                              IID_PPV_ARGS(&ribbonIndexUpload_[i]));
+        if (FAILED(hr)) {
+            return Fail(hr, L"CreateCommittedResource(RibbonIndex upload)");
+        }
+        hr = ribbonIndexUpload_[i]->Map(0, &readRange,
+                                        reinterpret_cast<void**>(&mappedRibbonIndices_[i]));
+        if (FAILED(hr)) {
+            mappedRibbonIndices_[i] = nullptr;
+            return Fail(hr, L"Map(RibbonIndex upload)");
         }
     }
     return true;
@@ -812,8 +885,9 @@ bool DX12Renderer::ResizeSwapChain(UINT index, UINT width, UINT height) {
 }
 
 bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* instances,
-                               UINT instanceCount, const ParticleInstance* ribbonInstances,
-                               UINT ribbonInstanceCount) {
+                               UINT instanceCount, const RibbonVertex* ribbonVertices,
+                               UINT ribbonVertexCount, const std::uint32_t* ribbonIndices,
+                               UINT ribbonIndexCount) {
     if (!commandList_ || !queue_ || !fence_ || !rootSignature_ || !particlePipeline_ ||
         !ribbonPipeline_ ||
         targets_.empty()) {
@@ -822,15 +896,22 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
     if (!instances) {
         instanceCount = 0;
     }
-    if (!ribbonInstances) {
-        ribbonInstanceCount = 0;
+    if (!ribbonVertices || !ribbonIndices) {
+        ribbonVertexCount = 0;
+        ribbonIndexCount = 0;
     }
-    const UINT totalInstanceCount = instanceCount + ribbonInstanceCount;
-    if (totalInstanceCount > kMaxParticleInstances) {
+    if (instanceCount > kMaxParticleInstances) {
         lastError_ = L"ParticleSystem вернула больше экземпляров, чем вмещает upload-буфер.";
         return false;
     }
-    if (!mappedFrameConstants_ || !mappedParticleInstances_[frameIndex_]) {
+    if (ribbonVertexCount > ParticleSystem::kMaxRibbonVertices ||
+        ribbonIndexCount > ParticleSystem::kMaxRibbonIndices ||
+        (ribbonIndexCount > 0 && ribbonVertexCount == 0)) {
+        lastError_ = L"ParticleSystem вернула сетку лент больше вместимости upload-буферов.";
+        return false;
+    }
+    if (!mappedFrameConstants_ || !mappedParticleInstances_[frameIndex_] ||
+        !mappedRibbonVertices_[frameIndex_] || !mappedRibbonIndices_[frameIndex_]) {
         lastError_ = L"Upload-буферы кадра не отображены в память CPU.";
         return false;
     }
@@ -856,9 +937,13 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
         std::memcpy(mappedParticleInstances_[frameIndex_], instances,
                     static_cast<size_t>(instanceCount) * sizeof(ParticleInstance));
     }
-    if (ribbonInstanceCount > 0) {
-        std::memcpy(mappedParticleInstances_[frameIndex_] + instanceCount, ribbonInstances,
-                    static_cast<size_t>(ribbonInstanceCount) * sizeof(ParticleInstance));
+    if (ribbonVertexCount > 0) {
+        std::memcpy(mappedRibbonVertices_[frameIndex_], ribbonVertices,
+                    static_cast<size_t>(ribbonVertexCount) * sizeof(RibbonVertex));
+    }
+    if (ribbonIndexCount > 0) {
+        std::memcpy(mappedRibbonIndices_[frameIndex_], ribbonIndices,
+                    static_cast<size_t>(ribbonIndexCount) * sizeof(std::uint32_t));
     }
 
     // Для каждого окна — свои матрицы проекции (аспект) и размеры целей.
@@ -871,7 +956,7 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
 
         const float width = static_cast<float>(target.width);
         const float height = static_cast<float>(target.height);
-        data.time = {elapsedSeconds, 0.0f, width / height, static_cast<float>(totalInstanceCount)};
+        data.time = {elapsedSeconds, 0.0f, width / height, static_cast<float>(instanceCount)};
         data.viewport = {width, height, 1.0f / width, 1.0f / height};
         data.bloom = {1.25f, 0.14f, 0.10f, 2.0f}; // intensity, threshold, knee, blur radius
         data.post = {1.0f / width, 1.0f / height,
@@ -932,19 +1017,25 @@ bool DX12Renderer::RenderFrame(float elapsedSeconds, const ParticleInstance* ins
         setViewport(target.width, target.height);
 
         commandList_->SetGraphicsRootDescriptorTable(1, SrvGpuHandle(target.srvBase));
-        const D3D12_GPU_VIRTUAL_ADDRESS instanceBase =
-            particleInstanceUpload_[frameIndex_]->GetGPUVirtualAddress();
-        if (ribbonInstanceCount > 0) {
+        if (ribbonIndexCount > 0) {
             D3D12_VERTEX_BUFFER_VIEW ribbonView = {};
-            ribbonView.BufferLocation = instanceBase +
-                static_cast<UINT64>(instanceCount) * sizeof(ParticleInstance);
-            ribbonView.SizeInBytes = ribbonInstanceCount * sizeof(ParticleInstance);
-            ribbonView.StrideInBytes = sizeof(ParticleInstance);
-            commandList_->IASetVertexBuffers(1, 1, &ribbonView);
+            ribbonView.BufferLocation =
+                ribbonVertexUpload_[frameIndex_]->GetGPUVirtualAddress();
+            ribbonView.SizeInBytes = ribbonVertexCount * sizeof(RibbonVertex);
+            ribbonView.StrideInBytes = sizeof(RibbonVertex);
+            D3D12_INDEX_BUFFER_VIEW ribbonIndexView = {};
+            ribbonIndexView.BufferLocation =
+                ribbonIndexUpload_[frameIndex_]->GetGPUVirtualAddress();
+            ribbonIndexView.SizeInBytes = ribbonIndexCount * sizeof(std::uint32_t);
+            ribbonIndexView.Format = DXGI_FORMAT_R32_UINT;
+            commandList_->IASetVertexBuffers(0, 1, &ribbonView);
+            commandList_->IASetIndexBuffer(&ribbonIndexView);
             commandList_->SetPipelineState(ribbonPipeline_.Get());
-            commandList_->DrawInstanced(6, ribbonInstanceCount, 0, 0);
+            commandList_->DrawIndexedInstanced(ribbonIndexCount, 1, 0, 0, 0);
         }
         if (instanceCount > 0) {
+            const D3D12_GPU_VIRTUAL_ADDRESS instanceBase =
+                particleInstanceUpload_[frameIndex_]->GetGPUVirtualAddress();
             D3D12_VERTEX_BUFFER_VIEW particleView = {};
             particleView.BufferLocation = instanceBase;
             particleView.SizeInBytes = instanceCount * sizeof(ParticleInstance);

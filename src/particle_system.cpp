@@ -51,18 +51,20 @@ constexpr int kRibbonPaletteSize = static_cast<int>(sizeof(kRibbonPalette) / siz
 static_assert(kRibbonPaletteSize == 10, "Ribbon palette must contain ten colors");
 
 // Тайминги FSM из плана (секунды).
-constexpr float kIdleMinDuration = 10.0f;
-constexpr float kIdleMaxDuration = 15.0f;
+// IDLE подобран так, чтобы полный цикл занимал около 30 с:
+// 8.0 + IDLE(11.0–11.5) + 3.0 + 5.0 + 2.8 = 29.8–30.3 с.
+constexpr float kIdleMinDuration = 11.0f;
+constexpr float kIdleMaxDuration = 11.5f;
 constexpr float kEnteringDuration = 8.0f; // в 2.67 раза медленнее прежних 3.0 с
 constexpr float kFormingDuration = 3.0f;
 constexpr float kShowingDuration = 5.0f;
 constexpr float kFlyOutDuration = 2.8f;
 constexpr float kIdleFadeInDuration = 1.0f;
 
-// Ленты — самый приглушённый слой. В IDLE они уже вчетверо тусклее
-// предыдущей версии; при сборке текста дополнительно темнеют и сжимаются
-// к центру вдвое.
-constexpr float kRibbonBrightness = 0.25f;
+// Ленты — самый приглушённый слой. В IDLE kRibbonBrightness = 0.125, вдвое
+// ниже значения 0.25 из v1.1; при сборке текста они дополнительно темнеют
+// и сжимаются к центру вдвое.
+constexpr float kRibbonBrightness = 0.125f;
 constexpr float kRibbonDepthBrightness = 0.5f;
 constexpr float kRibbonDepthScale = 0.5f;
 
@@ -101,22 +103,14 @@ float Lerp(float a, float b, float t) {
     return a + (b - a) * t;
 }
 
-float Wrap01(float value) {
-    value -= std::floor(value);
-    return value;
-}
-
-float Length2D(const XMFLOAT2& value) {
-    return std::sqrt(value.x * value.x + value.y * value.y);
-}
-
 } // namespace
 
 bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRatio) {
     motes_.clear();
     ribbons_.clear();
     freeInstances_.clear();
-    ribbonInstances_.clear();
+    ribbonVertices_.clear();
+    ribbonIndices_.clear();
     instances_.clear();
     textSlots_.clear();
     time_ = 0.0f;
@@ -206,14 +200,15 @@ bool ParticleSystem::Initialize(const std::wstring& customText, float aspectRati
 
     PrepareEnteringStarts();
     BuildEntering(0.0f);
-    BuildRibbonInstances(0.0f, 0.0f);
+    BuildRibbonMesh(0.0f, 0.0f);
     return true;
 }
 
 void ParticleSystem::RebuildRibbons() {
     static constexpr float kRows[5] = {-0.56f, -0.28f, 0.0f, 0.28f, 0.56f};
-    static constexpr int kBeadCounts[5] = {84, 72, 72, 64, 60};
-    static constexpr float kHalfWidths[5] = {0.040f, 0.031f, 0.027f, 0.023f, 0.019f};
+    // Ширина — примерно в 1.7 раза больше прежней максимальной (без
+    // сужения к торцам); мягкое затухание выполняется в шейдере.
+    static constexpr float kHalfWidths[5] = {0.066f, 0.054f, 0.046f, 0.038f, 0.032f};
 
     // Случайная перестановка всех десяти цветов: каждый следующий цикл
     // отличается от предыдущего, а за десять циклов видны все оттенки.
@@ -261,16 +256,15 @@ void ParticleSystem::RebuildRibbons() {
         r.p2 = {x2, std::clamp(chord2 - side * amplitude2, -1.38f, 1.38f)};
         r.p3 = {x3, y3};
         r.halfWidth = kHalfWidths[i] * RandRange(rng_, 0.90f, 1.10f);
-        r.stretch = RandRange(rng_, 3.9f, 4.8f);
-        r.speed = RandRange(rng_, 0.028f, 0.048f) * (Rand01(rng_) < 0.5f ? -1.0f : 1.0f);
-        r.phase = Rand01(rng_);
-        r.wobbleAmp = RandRange(rng_, 0.024f, 0.050f);
-        r.wobbleFreq = RandRange(rng_, 1.0f, 2.0f);
-        r.wobbleSpeed = RandRange(rng_, 0.28f, 0.52f) * (Rand01(rng_) < 0.5f ? -1.0f : 1.0f);
+        // Медленная крупномасштабная деформация: период 14–24 с, амплитуда
+        // в единицах половины высоты. Бегущего вдоль кривой движения нет.
+        r.swayPhase = RandRange(rng_, 0.0f, 2.0f * kPi);
+        r.swaySpeed = RandRange(rng_, 0.26f, 0.46f) * (Rand01(rng_) < 0.5f ? -1.0f : 1.0f);
+        r.swayAmpX = RandRange(rng_, 0.05f, 0.12f);
+        r.swayAmpY = RandRange(rng_, 0.14f, 0.30f);
         r.alpha = RandRange(rng_, 0.045f, 0.064f);
         const float shade = RandRange(rng_, 0.80f, 1.08f);
         r.color = {theme.x * shade, theme.y * shade, theme.z * shade, 1.0f};
-        r.beads = kBeadCounts[i];
         ribbons_.push_back(r);
     }
 }
@@ -334,35 +328,11 @@ void ParticleSystem::BuildEntering(float progress) {
     }
 }
 
-XMFLOAT2 ParticleSystem::BezierPoint(const Ribbon& ribbon, float s) {
-    const float u = 1.0f - s;
-    const float b0 = u * u * u;
-    const float b1 = 3.0f * u * u * s;
-    const float b2 = 3.0f * u * s * s;
-    const float b3 = s * s * s;
-    return {b0 * ribbon.p0.x + b1 * ribbon.p1.x + b2 * ribbon.p2.x + b3 * ribbon.p3.x,
-            b0 * ribbon.p0.y + b1 * ribbon.p1.y + b2 * ribbon.p2.y + b3 * ribbon.p3.y};
-}
-
-XMFLOAT2 ParticleSystem::BezierDerivative(const Ribbon& ribbon, float s) {
-    const float u = 1.0f - s;
-    const float c0 = 3.0f * u * u;
-    const float c1 = 6.0f * u * s;
-    const float c2 = 3.0f * s * s;
-    return {c0 * (ribbon.p1.x - ribbon.p0.x) + c1 * (ribbon.p2.x - ribbon.p1.x) +
-                c2 * (ribbon.p3.x - ribbon.p2.x),
-            c0 * (ribbon.p1.y - ribbon.p0.y) + c1 * (ribbon.p2.y - ribbon.p1.y) +
-                c2 * (ribbon.p3.y - ribbon.p2.y)};
-}
-
 void ParticleSystem::AdvanceFreeFlight(float deltaSeconds) {
     for (Mote& m : motes_) {
         m.phaseX += m.omegaX * deltaSeconds;
         m.phaseY += m.omegaY * deltaSeconds;
         m.twinklePhase += m.twinkleSpeed * deltaSeconds;
-    }
-    for (Ribbon& r : ribbons_) {
-        r.phase = Wrap01(r.phase + r.speed * deltaSeconds);
     }
 }
 
@@ -387,70 +357,91 @@ void ParticleSystem::BuildFreeFlightInstances(float fade) {
     }
 }
 
-void ParticleSystem::BuildRibbonInstances(float fade, float recede) {
-    ribbonInstances_.clear();
-    ribbonInstances_.reserve(512);
+void ParticleSystem::BuildRibbonMesh(float fade, float recede) {
+    ribbonVertices_.clear();
+    ribbonIndices_.clear();
     fade = std::clamp(fade, 0.0f, 1.0f);
     recede = std::clamp(recede, 0.0f, 1.0f);
+    if (fade <= 1.0e-5f || ribbons_.empty()) {
+        return;
+    }
+
     const float depthScale = Lerp(1.0f, kRibbonDepthScale, recede);
     const float brightnessGain =
         kRibbonBrightness * Lerp(1.0f, kRibbonDepthBrightness, recede);
+    const float aspect = std::max(aspect_, 0.05f);
+    ribbonVertices_.reserve(ribbons_.size() * (kRibbonSegments + 1) * 2);
+    ribbonIndices_.reserve(ribbons_.size() * kRibbonSegments * 6);
 
-    // --- Бусины фоновых лент (отдельный слой, рисуется до частиц) -----------
     for (const Ribbon& r : ribbons_) {
-        if (r.beads <= 0) {
-            continue;
+        // Крупная низкочастотная деформация: две медленные гармоники
+        // смещают управляющие точки p1/p2 в разные стороны. Вдоль полосы
+        // ничего не «бежит» — форма просто плавно изгибается.
+        const float waveA = std::sin(time_ * r.swaySpeed + r.swayPhase);
+        const float waveB = std::sin(time_ * r.swaySpeed * 0.61f +
+                                     r.swayPhase * 1.7f + 1.9f);
+        const XMFLOAT2 p0 = r.p0;
+        const XMFLOAT2 p1 = {r.p1.x + waveB * r.swayAmpX,
+                             r.p1.y + waveA * r.swayAmpY};
+        const XMFLOAT2 p2 = {r.p2.x + waveA * r.swayAmpX * 0.55f,
+                             r.p2.y - waveA * r.swayAmpY * 0.75f +
+                                 waveB * r.swayAmpY * 0.35f};
+        const XMFLOAT2 p3 = r.p3;
+        const float halfWidth = r.halfWidth * depthScale;
+        const float alpha = std::clamp(r.alpha * fade * brightnessGain, 0.0f, 1.0f);
+        const std::uint32_t baseVertex =
+            static_cast<std::uint32_t>(ribbonVertices_.size());
+
+        for (UINT i = 0; i <= kRibbonSegments; ++i) {
+            const float s = static_cast<float>(i) / static_cast<float>(kRibbonSegments);
+            const float u = 1.0f - s;
+            const float b0 = u * u * u;
+            const float b1 = 3.0f * u * u * s;
+            const float b2 = 3.0f * u * s * s;
+            const float b3 = s * s * s;
+            const float bx = b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x;
+            const float by = b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y;
+
+            const float c0 = 3.0f * u * u;
+            const float c1 = 6.0f * u * s;
+            const float c2 = 3.0f * s * s;
+            const float dx = c0 * (p1.x - p0.x) + c1 * (p2.x - p1.x) +
+                             c2 * (p3.x - p2.x);
+            const float dy = c0 * (p1.y - p0.y) + c1 * (p2.y - p1.y) +
+                             c2 * (p3.y - p2.y);
+            const float isoX = dx * aspect;
+            const float isoY = dy;
+            const float isoLength = std::sqrt(isoX * isoX + isoY * isoY);
+            float nx = 1.0f;
+            float ny = 0.0f;
+            if (isoLength > 1.0e-6f) {
+                nx = -isoY / isoLength;
+                ny = isoX / isoLength;
+            }
+            // Нормаль хранится в экранных координатах так, что умножение на
+            // halfWidth (в единицах половины высоты) сразу даёт смещение.
+            const XMFLOAT2 normal = {nx / aspect, ny};
+            const XMFLOAT2 center = {bx * depthScale, by * depthScale};
+
+            RibbonVertex left = {};
+            left.center = center;
+            left.normal = normal;
+            left.uv = {s, -1.0f};
+            left.halfWidth = halfWidth;
+            left.color = {r.color.x, r.color.y, r.color.z, alpha};
+            RibbonVertex right = left;
+            right.uv = {s, 1.0f};
+            ribbonVertices_.push_back(left);
+            ribbonVertices_.push_back(right);
         }
-        for (int j = 0; j < r.beads; ++j) {
-            const float s = Wrap01(r.phase + static_cast<float>(j) / static_cast<float>(r.beads));
-            XMFLOAT2 point = BezierPoint(r, s);
-            XMFLOAT2 deriv = BezierDerivative(r, s);
-            float derivLength = Length2D(deriv);
-            if (derivLength < 1.0e-6f) {
-                deriv = {1.0f, 0.0f};
-                derivLength = 1.0f;
-            }
-            const XMFLOAT2 tangent = {deriv.x / derivLength, deriv.y / derivLength};
-            const XMFLOAT2 normal = {-tangent.y, tangent.x};
 
-            const float waveAngle = 2.0f * kPi * r.wobbleFreq * s + time_ * r.wobbleSpeed;
-            const float wave = std::sin(waveAngle) * r.wobbleAmp * std::sin(kPi * s);
-            point.x += normal.x * wave;
-            point.y += normal.y * wave;
-
-            const float waveDeriv =
-                std::cos(waveAngle) * r.wobbleAmp * std::sin(kPi * s) *
-                    (2.0f * kPi * r.wobbleFreq) +
-                std::sin(waveAngle) * r.wobbleAmp * kPi * std::cos(kPi * s);
-            XMFLOAT2 bentTangent = {deriv.x + normal.x * waveDeriv,
-                                     deriv.y + normal.y * waveDeriv};
-            float bentLength = Length2D(bentTangent);
-            if (bentLength < 1.0e-6f) {
-                bentTangent = {1.0f, 0.0f};
-                bentLength = 1.0f;
-            }
-            bentTangent.x /= bentLength;
-            bentTangent.y /= bentLength;
-
-            const float taper = std::pow(std::max(0.0f, std::sin(kPi * s)), 0.75f);
-            const float widthScale = 0.35f + 0.65f * taper;
-            const float halfWidth = r.halfWidth * widthScale * depthScale;
-            const float halfLength = halfWidth * r.stretch;
-
-            const float envelope =
-                SmoothStep(0.0f, 0.12f, s) * (1.0f - SmoothStep(0.80f, 0.99f, s));
-            const float alpha =
-                std::clamp(r.alpha * envelope * fade * brightnessGain, 0.0f, 1.0f);
-            point.x *= depthScale;
-            point.y *= depthScale;
-
-            ParticleInstance instance = {};
-            instance.center = point;
-            instance.halfWidth = halfWidth;
-            instance.halfLength = halfLength;
-            instance.color = {r.color.x, r.color.y, r.color.z, alpha};
-            instance.direction = bentTangent;
-            ribbonInstances_.push_back(instance);
+        for (UINT i = 0; i < kRibbonSegments; ++i) {
+            const std::uint32_t left = baseVertex + i * 2;
+            const std::uint32_t right = left + 1;
+            const std::uint32_t nextLeft = left + 2;
+            const std::uint32_t nextRight = left + 3;
+            ribbonIndices_.insert(ribbonIndices_.end(),
+                                  {left, right, nextLeft, right, nextRight, nextLeft});
         }
     }
 }
@@ -768,7 +759,7 @@ bool ParticleSystem::Update(float deltaSeconds, float aspectRatio) {
         ribbonFade = 1.0f - SmoothStep(0.0f, 1.0f, stateTime_ / kFlyOutDuration);
         ribbonRecede = 1.0f;
     }
-    BuildRibbonInstances(ribbonFade, ribbonRecede);
+    BuildRibbonMesh(ribbonFade, ribbonRecede);
 
     return true;
 }
