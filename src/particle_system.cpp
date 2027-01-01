@@ -53,7 +53,7 @@ static_assert(kRibbonPaletteSize == 10, "Ribbon palette must contain ten colors"
 // Тайминги FSM из плана (секунды).
 constexpr float kIdleMinDuration = 10.0f;
 constexpr float kIdleMaxDuration = 15.0f;
-constexpr float kEnteringDuration = 3.0f;
+constexpr float kEnteringDuration = 8.0f; // в 2.67 раза медленнее прежних 3.0 с
 constexpr float kFormingDuration = 3.0f;
 constexpr float kShowingDuration = 5.0f;
 constexpr float kFlyOutDuration = 2.8f;

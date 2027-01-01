@@ -4,10 +4,11 @@
 101 RCDATA "shaders\\particles.hlsl"
 
 #include <winver.h>
+#include "../build/version_generated.h"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION APP_VERSION_MAJOR,APP_VERSION_MINOR,APP_VERSION_PATCH,0
+ PRODUCTVERSION APP_VERSION_MAJOR,APP_VERSION_MINOR,APP_VERSION_PATCH,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -20,11 +21,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "JimorMarlow"
             VALUE "FileDescription", "Particle Screensaver"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", APP_VERSION_FILE
             VALUE "InternalName", "ParticleScreensaver"
             VALUE "OriginalFilename", "ParticleScreensaver.scr"
             VALUE "ProductName", "Particle Screensaver"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", APP_VERSION_PRODUCT
         END
     END
     BLOCK "VarFileInfo"

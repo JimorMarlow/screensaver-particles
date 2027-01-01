@@ -1,6 +1,7 @@
 # Particle Screensaver
 
 [![Release](https://img.shields.io/github/v/release/JimorMarlow/screensaver-particles?label=release&color=2f81f7)](https://github.com/JimorMarlow/screensaver-particles/releases/latest)
+[![Version](https://img.shields.io/badge/Version-1.1.0-2f81f7)](VERSION)
 ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
 ![DirectX 12](https://img.shields.io/badge/DirectX-12-22c55e)
 
@@ -156,7 +157,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 | `scripts/` | сборка, публикация локальной установки, локальная подпись |
 | `docs/` | протокол статуса, результаты проверок и скриншоты |
 
-Цикл анимации: `ENTERING` 3 с → `IDLE` 10–15 с → `FORMING_TEXT` 3 с →
+Цикл анимации: `ENTERING` 8 с → `IDLE` 10–15 с → `FORMING_TEXT` 3 с →
 `SHOWING_TEXT` 5 с → `FLY_OUT` 2,8 с → сброс → снова `ENTERING`. После
 вылета всем частицам назначаются новые стартовые места за экраном. Внешний
 статус ускоряет ближайшую сборку текста, если заставка сейчас в `IDLE`.
@@ -166,6 +167,10 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-local.ps1
 частиц и его тестах — [docs/stage7-verification.md](docs/stage7-verification.md).
 
 ## Версия
+
+Текущая версия репозитория — **1.1.0** ([VERSION](VERSION), SemVer
+`MAJOR.MINOR.PATCH`). Версия встроена в ресурсы `.exe`/`.scr`; правила её
+повышения и формат коммитов описаны в [AGENTS.md](AGENTS.md).
 
 Последний опубликованный релиз — **1.0** (30.12.2026). Изменения этапа 7
 находятся в `main` и войдут в следующий релиз. Список изменений и файлы для
